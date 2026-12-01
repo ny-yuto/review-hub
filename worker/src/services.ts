@@ -495,3 +495,61 @@ export async function getDecisions(
 
   return buildDecisions(batch, cards);
 }
+
+// ---- 保持期間 -----------------------------------------------------------
+
+export const DEFAULT_RETENTION_DAYS = 30;
+
+/** 設定値を日数として読む。正の整数でなければ既定値にする（誤設定で即座に全部消さないため）。 */
+export function retentionDays(value: string | undefined): number {
+  const days = Number(value);
+  return Number.isInteger(days) && days >= 1 ? days : DEFAULT_RETENTION_DAYS;
+}
+
+/**
+ * 全カードの判定が終わってから days 日を過ぎたバッチを、カードと画像ごと削除する。
+ * 未判定のカードが残っているバッチ（completed_at がない）は対象にしない。
+ */
+export async function purgeExpired(
+  db: D1Database,
+  bucket: R2Bucket,
+  days: number,
+  nowMs: number = Date.now(),
+): Promise<{ batches: number; images: number }> {
+  const cutoff = new Date(nowMs - days * 24 * 60 * 60 * 1000).toISOString();
+  let batches = 0;
+  let images = 0;
+
+  // 1回の実行で扱う件数を抑えるため、少しずつ処理する。
+  for (;;) {
+    const expired = await db
+      .prepare(
+        `SELECT id FROM batches
+         WHERE completed_at IS NOT NULL AND completed_at < ?
+         ORDER BY completed_at LIMIT 20`,
+      )
+      .bind(cutoff)
+      .all<{ id: string }>();
+    if (expired.results.length === 0) break;
+
+    for (const { id } of expired.results) {
+      const cards = await db
+        .prepare("SELECT image_key, before_image_key FROM cards WHERE batch_id = ?")
+        .bind(id)
+        .all<{ image_key: string | null; before_image_key: string | null }>();
+      const keys = cards.results
+        .flatMap((card) => [card.image_key, card.before_image_key])
+        .filter((key): key is string => key !== null);
+      // 画像を先に消す。途中で失敗しても、バッチが残っていれば次回やり直せる。
+      if (keys.length > 0) await bucket.delete(keys);
+      await db.batch([
+        db.prepare("DELETE FROM cards WHERE batch_id = ?").bind(id),
+        db.prepare("DELETE FROM batches WHERE id = ?").bind(id),
+      ]);
+      batches += 1;
+      images += keys.length;
+    }
+  }
+
+  return { batches, images };
+}

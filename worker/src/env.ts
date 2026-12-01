@@ -3,6 +3,8 @@ export interface Bindings {
   DB: D1Database;
   /** カードの画像（スクリーンショット）。非公開のバケットで、/api/images/:key 経由でだけ返す */
   IMAGES: R2Bucket;
+  /** 完了したバッチと画像を保持する日数。wrangler.jsonc の vars で設定する */
+  RETENTION_DAYS?: string;
   /** Cloudflare Access のチームドメイン。例: your-team.cloudflareaccess.com */
   ACCESS_TEAM_DOMAIN?: string;
   /** Access アプリケーションの AUD タグ */

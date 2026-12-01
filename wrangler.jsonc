@@ -30,6 +30,14 @@
       "bucket_name": "review-hub-images"
     }
   ],
+  "vars": {
+    // 全カードの判定が終わってから、バッチと画像を残しておく日数。
+    "RETENTION_DAYS": "30"
+  },
+  "triggers": {
+    // 毎日 18:17 UTC（日本時間 3:17）に、保持期間を過ぎたバッチと画像を削除する。
+    "crons": ["17 18 * * *"]
+  },
   "observability": { "enabled": true }
   // シークレット（wrangler secret put で設定。リポジトリには置かない）:
   //   ACCESS_TEAM_DOMAIN  例: your-team.cloudflareaccess.com
