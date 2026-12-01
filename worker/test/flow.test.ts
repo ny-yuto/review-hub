@@ -11,6 +11,7 @@ import {
 } from "../../shared/src";
 import { FRAME_HEIGHT_SCRIPT } from "../src/api";
 import { createApp } from "../src/app";
+import { purgeExpired, retentionDays } from "../src/services";
 import { makeEnv, resolveKey, signToken } from "./helpers";
 
 const app = createApp({ resolveKey });
@@ -513,6 +514,72 @@ describe("画像カード", () => {
       const res = await http("GET", `/api/images/${key}`);
       expect(res.status).toBe(404);
       await res.arrayBuffer();
+    }
+  });
+});
+
+describe("保持期間", () => {
+  const PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const DAY = 24 * 60 * 60 * 1000;
+  const env = makeEnv();
+
+  async function completedBatchWithImage(repo: string) {
+    const submitted = await submit(repo, [
+      { title: "スクリーンショット", question: "これでよいか", kind: "image" },
+    ]);
+    const cardId = submitted.cards[0]?.card_id ?? "";
+    await callOk("add_card_image", {
+      card_id: cardId,
+      slot: "after",
+      image_base64: PNG,
+      mime: "image/png",
+    });
+    await (await http("POST", `/api/cards/${cardId}/decision`, { status: "approved" })).json();
+    const detail = (await (
+      await http("GET", `/api/batches/${submitted.batch_id}`)
+    ).json()) as BatchDetail;
+    return { batchId: submitted.batch_id, imageKey: detail.cards[0]?.image_key ?? "" };
+  }
+
+  it("完了から保持期間を過ぎたバッチを、カードと画像ごと削除する", async () => {
+    const expired = await completedBatchWithImage("owner/retention-expired");
+    const open = await submit("owner/retention-open", sampleCards.slice(0, 1));
+
+    // 29日後の時点では残る。
+    expect(await purgeExpired(env.DB, env.IMAGES, 30, Date.now() + 29 * DAY)).toEqual({
+      batches: 0,
+      images: 0,
+    });
+    expect((await http("GET", `/api/batches/${expired.batchId}`)).status).toBe(200);
+
+    // 31日後の時点では、完了したバッチだけが消える。
+    const result = await purgeExpired(env.DB, env.IMAGES, 30, Date.now() + 31 * DAY);
+    expect(result.batches).toBeGreaterThanOrEqual(1);
+    expect(result.images).toBeGreaterThanOrEqual(1);
+
+    const gone = await http("GET", `/api/batches/${expired.batchId}`);
+    expect(gone.status).toBe(404);
+    await gone.arrayBuffer();
+    expect(await env.IMAGES.head(expired.imageKey)).toBeNull();
+    const cards = await env.DB.prepare("SELECT COUNT(*) AS n FROM cards WHERE batch_id = ?")
+      .bind(expired.batchId)
+      .first<{ n: number }>();
+    expect(cards?.n).toBe(0);
+
+    // 未判定のカードが残るバッチは、古くても消さない。
+    expect(
+      (await purgeExpired(env.DB, env.IMAGES, 30, Date.now() + 365 * DAY)).batches,
+    ).toBeGreaterThanOrEqual(0);
+    const kept = await http("GET", `/api/batches/${open.batch_id}`);
+    expect(kept.status).toBe(200);
+    await kept.arrayBuffer();
+  });
+
+  it("日数の設定が正しくなければ既定の30日にする", () => {
+    expect(retentionDays("14")).toBe(14);
+    for (const value of [undefined, "", "0", "-5", "1.5", "abc"]) {
+      expect(retentionDays(value)).toBe(30);
     }
   });
 });

@@ -9,7 +9,7 @@ Cloudflare Worker 1つで、API、リモートMCPサーバー、PWA を配信す
 
 ## 現在の状態
 
-フェーズ3（画像）まで実装済み。エージェントは MCP でカードを投稿し、スマホでスワイプして判定し、エージェントが判定を取得できる。カードはテキスト、HTML、画像（before / after の比較つき）。
+フェーズ4まで実装済み。エージェントは MCP でカードを投稿し、スマホでスワイプして判定し、エージェントが判定を取得できる。カードはテキスト、HTML、画像（before / after の比較つき）。カードの切り方は [skill/SKILL.md](skill/SKILL.md) にまとめてある。
 
 | フェーズ | 内容 | 状態 |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Cloudflare Worker 1つで、API、リモートMCPサーバー、PWA を配信す
 | 1 | D1、サービス層、MCPツール、HTTP API | 実装済み |
 | 2 | スワイプUI、PWA | 実装済み。スマホの実機での確認が残っている |
 | 3 | 画像（R2） | 実装済み。本番へのデプロイと実機での確認が残っている |
-| 4 | スキル、運用 | 未着手 |
+| 4 | スキル、運用 | 実装済み。別のリポジトリのセッションでの通し確認が残っている |
 
 ## 構成
 
@@ -25,7 +25,8 @@ Cloudflare Worker 1つで、API、リモートMCPサーバー、PWA を配信す
 worker/    API、MCPサーバー（Hono）、D1 マイグレーション
 web/       スマホ向けPWA（Vite + React）
 shared/    worker と web で共有する zod スキーマと型
-skill/     カードの切り方ルール（フェーズ4）
+skill/     カードの切り方ルール（SKILL.md）
+scripts/   PWA のアイコンを生成するスクリプト
 docs/      設計メモ
 ```
 
@@ -101,6 +102,56 @@ MCP サーバーのURLは `https://review-hub.<サブドメイン>.workers.dev/m
   ```
 
 どちらもブラウザで Access のログインを求められる。接続できたら、`whoami` ツールを呼んで自分のメールアドレスが返ることを確かめる。
+
+## スキルを配布する
+
+カードの切り方のルールは [skill/SKILL.md](skill/SKILL.md) にある。このリポジトリを正とし、変更したら配布先も更新する。
+ツールの説明文にも要点は入れてあるが、スキルを読ませたほうがカードの質が揃う。
+
+### Claude Code（各リポジトリのセッション）
+
+ユーザー単位のスキル置き場に置くと、どのリポジトリのセッションからも使える。
+
+```sh
+mkdir -p ~/.claude/skills/review-hub
+ln -sf "$(pwd)/skill/SKILL.md" ~/.claude/skills/review-hub/SKILL.md
+```
+
+シンボリックリンクにしておけば、このリポジトリを `git pull` するだけで更新される。リンクを使えない環境ではコピーする。
+
+### Claude アプリ（デスクトップ、Web、スマホ）
+
+1. `skill` フォルダーを zip にする。フォルダー名がスキル名になるので、`review-hub` という名前にしてから固める。
+
+   ```sh
+   mkdir -p /tmp/review-hub && cp skill/SKILL.md /tmp/review-hub/ && (cd /tmp && zip -r review-hub-skill.zip review-hub)
+   ```
+
+2. Claude の設定のスキルの画面で、この zip をアップロードして有効にする。
+
+SKILL.md を変えたら、zip を作り直してアップロードし直す。
+
+### クラウド環境のセッション
+
+クラウド環境には手元の `~/.claude/skills` がない。Claude アプリに登録したスキルと、カスタムコネクタの両方が、そのセッションで有効になっていることを確かめる。
+
+## 運用
+
+### 保持期間
+
+全カードの判定が終わってから30日を過ぎたバッチは、カードと画像ごと自動で削除される。Cron Trigger が毎日 18:17 UTC（日本時間 3:17）に実行する。
+
+- 日数は `wrangler.jsonc` の `vars.RETENTION_DAYS` で変える。
+- 未判定のカードが残っているバッチは、古くても削除しない。
+- 削除の結果は Worker のログに出る（ダッシュボードの Observability で見られる）。
+
+### デプロイ先のアカウント
+
+wrangler から複数のアカウントが見える場合、手元からのデプロイではアカウントを指定する。
+
+```sh
+CLOUDFLARE_ACCOUNT_ID=<アカウントID> pnpm deploy
+```
 
 ## スマホでの使い方
 
