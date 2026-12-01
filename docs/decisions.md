@@ -1,0 +1,97 @@
+# 設計上の決定と検証結果
+
+実装指示書（[Review Hub 実装指示書](https://claude.ai/artifact/FzXruLXm48ZShG6peafv5L)）9章の確認事項と、実装中に決めたことの記録。
+状態は「確認済み」（公式ドキュメントまたはローカル実行で確かめた）と「未検証」（デプロイ後に実機で確かめる必要がある）を区別する。
+
+最終更新: 2026-12-01（フェーズ0）
+
+## ユーザーに確認したこと
+
+| 項目 | 決定 |
+| --- | --- |
+| リポジトリ | `ny-yuto/review-hub` |
+| Cloudflare アカウント | ny-yuto の個人アカウント |
+| 公開ドメイン | 独自ドメインは取らず `workers.dev` を使う |
+| Access で許可するメールアドレス | 本人の Gmail アドレス1つだけ。値はリポジトリに置かず、シークレット `ALLOWED_EMAIL` で渡す |
+| バッチの保持日数 | 未回答。仮の30日で進める（フェーズ4で設定値にする） |
+
+## 技術検証
+
+### 1. リモートMCPの実装方式（確認済み）
+
+Cloudflare の現行ドキュメント（2026-10-27 更新）とインストールしたパッケージ同梱のドキュメントで確認した。
+
+- `agents/mcp/server` の `createMcpHandler` に、MCP SDK v2（`@modelcontextprotocol/server`）の `McpServer` を返すファクトリー関数を渡す。
+- トランスポートは Streamable HTTP のみ。SSE は廃止済み。
+- ハンドラーはステートレスで、リクエストごとに新しい `McpServer` を作る。Durable Object もセッションも不要。永続データは D1 などのバインディングに置く。
+- 以前の `McpAgent`（Durable Object ベース）は非推奨。使わない。
+- `nodejs_compat` フラグが必須。
+- `@modelcontextprotocol/server` は `agents` が要求するバージョンと完全一致させる（現在は 2.4.0）。
+
+ローカルの `wrangler dev` と Vitest で、`initialize`、`tools/list`、`tools/call` が通ることを確認した。
+
+### 2. MCPの認証（方式は決定、実機での接続は未検証）
+
+**採用: Cloudflare Access の Managed OAuth。** Worker 側に OAuth サーバーを実装しない。
+
+- `workers.dev` のホスト名全体を1つの Access アプリケーション（セルフホスト）で保護し、Managed OAuth を有効にする。
+- ブラウザ（スマホUI）は通常の Access ログインを通る。
+- MCP クライアントは、Access が返す `401` と `WWW-Authenticate` から OAuth のエンドポイントを発見し、ブラウザで Access にログインしてトークンを得る。
+- どちらの経路でも、Access を通過したリクエストには同じ形式の JWT が `Cf-Access-Jwt-Assertion` ヘッダーで届く。Worker はこの JWT を検証し（署名、発行者、AUD、メールアドレス）、UI・`/api`・`/mcp` を1か所で認証する。
+- 許可する利用者は、Access のポリシーと Worker 側の `ALLOWED_EMAIL` の二重で1人に固定する。
+
+選んだ理由:
+
+- 指示書の要件（UI と `/api` は Access、`/mcp` は OAuth、利用者は1人）を、OAuth のコードを1行も書かずに満たせる。認証の実装が少ないほど穴も少ない。
+- 認証の入口が Access の1つにまとまり、UI と MCP で別々の仕組みを持たなくて済む。
+
+**未検証の点**（フェーズ0の受け入れ条件。デプロイ後に実機で確かめる）:
+
+- Claude のカスタムコネクタが Access の Managed OAuth（動的クライアント登録）で接続できるか。Managed OAuth の「許可するリダイレクトURI」に Claude のコールバックURLを登録する必要がある見込み。
+- Claude Code（`claude mcp add --transport http`）から接続できるか。こちらは localhost へのリダイレクトを使うので、Managed OAuth の「localhost を許可」を有効にする。
+
+**代替案**（上記が通らなかった場合）: `@cloudflare/workers-oauth-provider` v1 で Worker 上に認可サーバーを立て、サインインを Access for SaaS（OIDC）に委譲する。Cloudflare のドキュメントに手順と見本がある。この場合 `/mcp` だけを Access アプリケーションの対象から外し、Worker 側の OAuth で守る。
+
+### 3. クラウド環境からの到達性（未検証）
+
+デプロイとコネクタ登録の後、Claude のクラウド環境のセッションからツールを呼んで確かめる。
+参考: このリポジトリの作業に使ったクラウド環境では、シェルから `developers.cloudflare.com` への直接HTTPが拒否された。ハブへの直接HTTPが通らない前提（MCP コネクタ経由で使う）は妥当。
+
+### 4. ツール入力のサイズ上限（未検証、フェーズ3）
+
+`add_card_image` を実装するフェーズ3で測る。
+参考: MCP SDK のハンドラーはリクエスト本文の上限が既定で 4MiB。base64 で500KBの画像（約670KB）はサーバー側の上限には収まる。クライアント側で実用的に通るかは実測が必要。
+
+### 5. サンドボックスiframeの挙動（未検証、フェーズ2）
+
+カードデッキを実装するフェーズ2で、iOS Safari の実機で確かめる。
+
+## 実装中に決めたこと
+
+### 未認証の経路を作らない
+
+- `run_worker_first: true` にして、静的アセットも含めたすべてのリクエストで Worker の認証ミドルウェアを通す。
+- 認証の設定（`ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`、`ALLOWED_EMAIL`）が1つでも欠けていれば、全リクエストを 503 で拒否する（フェイルクローズ）。初回デプロイ直後は、シークレットを設定するまで何も表示されない。
+- プレビューURL（`preview_urls`）は Access の保護から漏れやすいので無効にする。
+- ローカル開発用の認証バイパス（`DEV_AUTH_EMAIL`）は、リクエストのホスト名が localhost のときだけ有効。本番のホスト名では効かないことをテストで確認している。
+
+### リポジトリ構成
+
+指示書の構成に `shared/` を加えた。`worker` と `web` で共有する zod スキーマと型を置く。
+パッケージは1つ（ルートの `package.json`）にまとめ、ワークスペースには分けていない。個人用の小さなアプリで、分ける利点が手間に見合わないため。
+
+### ツール
+
+| 用途 | 採用 | 備考 |
+| --- | --- | --- |
+| パッケージ管理 | pnpm 10 | |
+| 型検査 | TypeScript 7 | ランタイムの型は `wrangler types` で生成（コミットしない） |
+| lint とフォーマット | Biome 2 | |
+| テスト | Vitest 4 + `@cloudflare/vitest-plugin` | `@cloudflare/vitest-pool-workers` は 2026-08 に改名されて非推奨。Vitest 5 には未対応 |
+| JWT検証 | jose | Cloudflare のドキュメントの見本と同じ |
+| フロントのビルド | Vite 8 + React 19 | `web/dist` を Workers の静的アセットとして配信 |
+
+### 指示書との差分
+
+- 指示書は `docs/` に指示書そのものを置くとしているが、現時点ではリンクのみ。原本は Claude のドキュメントにある。
+- 指示書はリポジトリを「プライベート（仮）」としているが、現在の `ny-yuto/review-hub` は公開リポジトリ。メールアドレスなどの個人情報はコミットしない方針で進めている。

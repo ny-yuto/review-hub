@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "review-hub",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // agents/mcp/server が AsyncLocalStorage を使うため必須
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  // プレビューURLは Access の保護対象外になり得るので無効にする
+  "preview_urls": false,
+  "assets": {
+    "directory": "./web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // 静的アセットも含め、すべてのリクエストで Worker の認証を通す
+    "run_worker_first": true
+  },
+  "observability": { "enabled": true }
+  // シークレット（wrangler secret put で設定。リポジトリには置かない）:
+  //   ACCESS_TEAM_DOMAIN  例: your-team.cloudflareaccess.com
+  //   ACCESS_AUD          Access アプリケーションの AUD タグ
+  //   ALLOWED_EMAIL       許可する唯一のメールアドレス
+}

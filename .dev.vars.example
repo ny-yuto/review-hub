@@ -1,0 +1,3 @@
+# ローカル開発用。.dev.vars にコピーして使う（.dev.vars はコミットしない）。
+# localhost へのリクエストに限り、Access の検証を省略してこのメールアドレスで認証済みとして扱う。
+DEV_AUTH_EMAIL=dev@example.com
