@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { MeResponse } from "../../shared/src";
+import { api } from "./api";
 import { authenticate, type KeyResolver, remoteKeyResolver } from "./auth";
 import type { AppEnv } from "./env";
 import { mcpHandler, mcpUser } from "./mcp";
@@ -26,12 +26,11 @@ export function createApp(options: AppOptions = {}) {
   app.all("/mcp", (c) => {
     // Hono の ExecutionContext 型はランタイムの型より狭いが、実体は同じオブジェクト。
     const ctx = c.executionCtx as unknown as ExecutionContext;
-    return mcpUser.run({ email: c.get("email") }, () => mcpHandler(c.req.raw, c.env, ctx));
+    const user = { email: c.get("email"), origin: new URL(c.req.url).origin };
+    return mcpUser.run(user, () => mcpHandler(c.req.raw, c.env, ctx));
   });
 
-  app.get("/api/me", (c) => c.json({ email: c.get("email") } satisfies MeResponse));
-
-  app.all("/api/*", (c) => c.json({ error: "Not Found" }, 404));
+  app.route("/api", api);
 
   // それ以外は PWA の静的アセット（SPA フォールバックつき）。
   app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));

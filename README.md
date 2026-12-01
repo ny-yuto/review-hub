@@ -9,12 +9,12 @@ Cloudflare Worker 1つで、API、リモートMCPサーバー、PWA を配信す
 
 ## 現在の状態
 
-フェーズ0（検証）。認証つきの最小構成で、接続確認用のMCPツール `whoami` と `GET /api/me` だけがある。
+フェーズ1（ハブ）まで実装済み。エージェントは MCP でカードを投稿し、判定を取得できる。スマホの画面はまだなく、判定は HTTP API で書き込む。
 
 | フェーズ | 内容 | 状態 |
 | --- | --- | --- |
 | 0 | 検証、最小のMCPサーバー | 実装済み。デプロイと実機での接続確認が残っている |
-| 1 | D1、サービス層、MCPツール、HTTP API | 未着手 |
+| 1 | D1、サービス層、MCPツール、HTTP API | 実装済み |
 | 2 | スワイプUI、PWA | 未着手 |
 | 3 | 画像（R2） | 未着手 |
 | 4 | スキル、運用 | 未着手 |
@@ -22,7 +22,7 @@ Cloudflare Worker 1つで、API、リモートMCPサーバー、PWA を配信す
 ## 構成
 
 ```
-worker/    API、MCPサーバー（Hono）
+worker/    API、MCPサーバー（Hono）、D1 マイグレーション
 web/       スマホ向けPWA（Vite + React）
 shared/    worker と web で共有する zod スキーマと型
 skill/     カードの切り方ルール（フェーズ4）
@@ -36,6 +36,7 @@ Node.js 22 以上と pnpm が必要。
 ```sh
 pnpm install
 cp .dev.vars.example .dev.vars   # ローカル用の認証バイパス
+pnpm db:migrate:local            # ローカルの D1 にマイグレーションを当てる
 pnpm dev                         # Worker: http://localhost:8787  PWA: http://localhost:5173
 ```
 
@@ -45,7 +46,9 @@ pnpm dev                         # Worker: http://localhost:8787  PWA: http://lo
 | `pnpm build` | PWA を `web/dist` にビルドする |
 | `pnpm check` | lint、型検査、テストをまとめて実行する |
 | `pnpm format` | Biome で整形し、自動修正できる指摘を直す |
-| `pnpm deploy` | ビルドして `wrangler deploy` する |
+| `pnpm db:migrate:local` | ローカルの D1 にマイグレーションを当てる |
+| `pnpm db:migrate:remote` | 本番の D1 にマイグレーションを当てる |
+| `pnpm deploy` | ビルドして `wrangler deploy` し、本番の D1 にマイグレーションを当てる |
 
 ローカルでは Cloudflare Access を通らないため、`.dev.vars` の `DEV_AUTH_EMAIL` で認証済みとして扱う。このバイパスは localhost へのリクエストでしか効かない。
 
@@ -58,10 +61,12 @@ pnpm dev                         # Worker: http://localhost:8787  PWA: http://lo
 Workers Builds でこのリポジトリを接続する（Workers & Pages → Create → Import a repository）。
 
 - ビルドコマンド: `pnpm run build`
-- デプロイコマンド: `npx wrangler deploy`
+- デプロイコマンド: `npx wrangler deploy && npx wrangler d1 migrations apply DB --remote`
 - 本番ブランチ: `main`
 
 以後は `main` への push で自動デプロイされる。手元から出す場合は `pnpm deploy`。
+
+D1 データベース（`review-hub`）は、`wrangler.jsonc` に ID を書かなくても初回のデプロイで自動的に作られる。マイグレーションの適用がデータベースを見つけられずに失敗する場合は、ダッシュボードで D1 の ID を確認し、`wrangler.jsonc` の `d1_databases` に `database_id` を書き足す。
 
 この時点では認証が未設定なので、どのURLも 503 を返す。
 
@@ -97,8 +102,31 @@ MCP サーバーのURLは `https://review-hub.<サブドメイン>.workers.dev/m
 
 どちらもブラウザで Access のログインを求められる。接続できたら、`whoami` ツールを呼んで自分のメールアドレスが返ることを確かめる。
 
+## MCP ツール
+
+| ツール | 内容 |
+| --- | --- |
+| `submit_cards` | バッチを作ってカードを登録する。`batch_id`、レビュー画面のURL、各カードの `card_id` を返す |
+| `get_decisions` | 判定JSONを返す。`batch_id` を省略すると、その `repo` の未取得バッチのうち最新を返す |
+| `list_batches` | バッチの一覧と、状態ごとのカード件数を返す |
+| `whoami` | 接続確認用 |
+
+## HTTP API
+
+| メソッドとパス | 内容 |
+| --- | --- |
+| `GET /api/batches?status=&repo=&limit=` | バッチ一覧。未判定のあるバッチが先 |
+| `GET /api/batches/:id` | バッチとカード全件 |
+| `POST /api/cards/:id/decision` | 判定を保存する（冪等） |
+| `POST /api/cards/:id/undo` | 判定を未判定に戻す |
+| `PUT /api/batches/:id/note` | バッチ全体へのメモを保存する |
+| `GET /api/batches/:id/export` | 判定JSON。状態は変えない |
+| `GET /api/cards/:id/frame` | HTMLカードの本文を、外部通信を禁止する CSP つきで返す |
+| `GET /api/me` | サインイン中のメールアドレス |
+
 ## セキュリティ
 
 - 未認証で到達できる経路はない。静的アセットを含むすべてのリクエストで、Worker が Access の JWT（署名、発行者、AUD、メールアドレス）を検証する。
 - 認証の設定が欠けている場合は、全リクエストを拒否する。
 - シークレットとメールアドレスはリポジトリに置かない。
+- HTMLカードはエージェントが生成した信頼できない入力として扱う。フレームの応答に CSP を付け、外部への通信を禁止し、`sandbox` で別オリジン扱いにする。
