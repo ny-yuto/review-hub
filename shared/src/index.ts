@@ -18,6 +18,8 @@ export const LIMITS = {
   /** context の JSON のサイズ（UTF-8 のバイト数） */
   maxContextBytes: 16 * 1024,
   maxNoteLength: 4000,
+  /** 画像1枚のサイズ（デコード後のバイト数） */
+  maxImageBytes: 500 * 1024,
 } as const;
 
 const utf8 = new TextEncoder();
@@ -113,6 +115,48 @@ export interface SubmitCardsResult {
   card_count: number;
   cards: { card_id: string; seq: number; title: string }[];
 }
+
+// ---- 画像（MCP: add_card_image） ------------------------------------------
+
+/** 受け付ける画像の形式と、保存するキーの拡張子。SVG はスクリプトを含められるので受け付けない。 */
+export const IMAGE_TYPES = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+} as const;
+export type ImageMime = keyof typeof IMAGE_TYPES;
+
+export const imageSlotSchema = z.enum(["after", "before"]);
+export type ImageSlot = z.infer<typeof imageSlotSchema>;
+
+/** base64 にすると約4/3倍になる。空白や改行の分の余裕を少し持たせる。 */
+const MAX_IMAGE_BASE64_LENGTH = Math.ceil((LIMITS.maxImageBytes * 4) / 3) + 1024;
+
+export const addCardImageShape = {
+  card_id: z.string().trim().min(1),
+  slot: imageSlotSchema,
+  image_base64: z
+    .string()
+    .min(1)
+    .max(MAX_IMAGE_BASE64_LENGTH, `画像は ${LIMITS.maxImageBytes / 1024}KB 以内にしてください`),
+  mime: z.enum(Object.keys(IMAGE_TYPES) as [ImageMime, ...ImageMime[]]),
+};
+export const addCardImageInputSchema = z.object(addCardImageShape);
+export type AddCardImageInput = z.infer<typeof addCardImageInputSchema>;
+
+export interface AddCardImageResult {
+  card_id: string;
+  slot: ImageSlot;
+  bytes: number;
+  /** この後もう1枚（もう一方の slot）を送れるよう、カードの現在の状態を返す */
+  has_after: boolean;
+  has_before: boolean;
+}
+
+/** 画像のキーの形。`<カードID>-<slot>-<ULID>.<拡張子>` */
+export const IMAGE_KEY_PATTERN =
+  /^[0-9A-HJKMNP-TV-Z]{26}-(after|before)-[0-9A-HJKMNP-TV-Z]{26}\.(png|jpg|webp|gif)$/;
 
 // ---- 判定（HTTP: POST /api/cards/:id/decision） -------------------------
 

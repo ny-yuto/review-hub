@@ -68,7 +68,16 @@ describe("MCP (/mcp)", () => {
     const res = await rpc("tools/list", {}, await signToken());
     expect(res.status).toBe(200);
     const message = await readMessage(res);
-    expect(message.result.tools.map((t) => t.name)).toContain("whoami");
+    const names = message.result.tools.map((t) => t.name);
+    for (const name of [
+      "whoami",
+      "submit_cards",
+      "get_decisions",
+      "list_batches",
+      "add_card_image",
+    ]) {
+      expect(names).toContain(name);
+    }
   });
 
   it("whoami が認証済みのメールアドレスを返す", async () => {

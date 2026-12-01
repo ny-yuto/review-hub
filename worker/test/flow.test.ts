@@ -1,10 +1,12 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
+  type AddCardImageResult,
   type BatchDetail,
   type BatchSummary,
   type Decisions,
   FRAME_HEIGHT_MESSAGE,
+  LIMITS,
   type SubmitCardsResult,
 } from "../../shared/src";
 import { FRAME_HEIGHT_SCRIPT } from "../src/api";
@@ -398,5 +400,119 @@ describe("HTMLカードのフレーム", () => {
     const submitted = await submit("owner/frame-text");
     const res = await http("GET", `/api/cards/${submitted.cards[1]?.card_id}/frame`);
     expect(res.status).toBe(404);
+  });
+});
+
+describe("画像カード", () => {
+  // 1x1 の PNG
+  const PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const imageCard = { title: "一覧のスクリーンショット", question: "余白は自然か", kind: "image" };
+
+  async function submitImageCard(repo: string): Promise<{ batchId: string; cardId: string }> {
+    const submitted = await submit(repo, [imageCard, sampleCards[1]]);
+    return { batchId: submitted.batch_id, cardId: submitted.cards[0]?.card_id ?? "" };
+  }
+
+  const addImage = (cardId: string, slot: string, extra: Record<string, unknown> = {}) =>
+    callTool("add_card_image", {
+      card_id: cardId,
+      slot,
+      image_base64: PNG,
+      mime: "image/png",
+      ...extra,
+    });
+
+  it("MCP で送った画像を API で取得でき、before / after を持てる", async () => {
+    const { batchId, cardId } = await submitImageCard("owner/image");
+
+    const after = JSON.parse((await addImage(cardId, "after")).content[0]?.text ?? "");
+    expect(after as AddCardImageResult).toMatchObject({
+      card_id: cardId,
+      slot: "after",
+      has_after: true,
+      has_before: false,
+    });
+    const before = JSON.parse((await addImage(cardId, "before")).content[0]?.text ?? "");
+    expect(before as AddCardImageResult).toMatchObject({ has_after: true, has_before: true });
+
+    const detail = (await (await http("GET", `/api/batches/${batchId}`)).json()) as BatchDetail;
+    const card = detail.cards[0];
+    expect(card?.image_key).toMatch(new RegExp(`^${cardId}-after-.+\\.png$`));
+    expect(card?.before_image_key).toMatch(new RegExp(`^${cardId}-before-.+\\.png$`));
+
+    const res = await http("GET", `/api/images/${card?.image_key}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("cache-control")).toContain("private");
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect([...bytes.slice(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  });
+
+  it("同じ slot に送り直すと置き換え、古い画像を消す", async () => {
+    const { batchId, cardId } = await submitImageCard("owner/image-replace");
+    await addImage(cardId, "after");
+    const first = ((await (await http("GET", `/api/batches/${batchId}`)).json()) as BatchDetail)
+      .cards[0]?.image_key;
+    await addImage(cardId, "after");
+    const second = ((await (await http("GET", `/api/batches/${batchId}`)).json()) as BatchDetail)
+      .cards[0]?.image_key;
+    expect(second).not.toBe(first);
+    const old = await http("GET", `/api/images/${first}`);
+    expect(old.status).toBe(404);
+    await old.arrayBuffer();
+    const current = await http("GET", `/api/images/${second}`);
+    expect(current.status).toBe(200);
+    await current.arrayBuffer();
+  });
+
+  it("data: URL の形で渡されても受け付ける", async () => {
+    const { cardId } = await submitImageCard("owner/image-dataurl");
+    const result = await addImage(cardId, "after", {
+      image_base64: `data:image/png;base64,${PNG}`,
+    });
+    expect(result.isError, result.content[0]?.text).toBeFalsy();
+  });
+
+  it("受け付けない画像を弾く", async () => {
+    const submitted = await submit("owner/image-invalid", [imageCard, sampleCards[1]]);
+    const imageId = submitted.cards[0]?.card_id ?? "";
+    const textId = submitted.cards[1]?.card_id ?? "";
+
+    // image 以外のカード
+    expect((await addImage(textId, "after")).isError).toBe(true);
+    // 存在しないカード
+    expect((await addImage("01ARZ3NDEKTSV4RRFFQ69G5FAV", "after")).isError).toBe(true);
+    // mime と中身の不一致
+    expect((await addImage(imageId, "after", { mime: "image/jpeg" })).isError).toBe(true);
+    // 画像ではない中身
+    expect((await addImage(imageId, "after", { image_base64: btoa("<svg></svg>") })).isError).toBe(
+      true,
+    );
+    // base64 ではない
+    expect((await addImage(imageId, "after", { image_base64: "これは画像ではない" })).isError).toBe(
+      true,
+    );
+    // 受け付けない形式
+    expect((await addImage(imageId, "after", { mime: "image/svg+xml" })).isError).toBe(true);
+    // 知らない slot
+    expect((await addImage(imageId, "middle")).isError).toBe(true);
+    // 大きすぎる（PNG の署名のあとを埋めて上限を超えさせる）
+    const big = new Uint8Array(LIMITS.maxImageBytes + 1);
+    big.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    let binary = "";
+    for (const byte of big) binary += String.fromCharCode(byte);
+    const tooBig = await addImage(imageId, "after", { image_base64: btoa(binary) });
+    expect(tooBig.isError).toBe(true);
+    expect(tooBig.content[0]?.text).toContain("KB 以内");
+  });
+
+  it("キーの形が正しくない画像の取得は 404 にする", async () => {
+    for (const key of ["nothing.png", "..%2F..%2Fsecret", "a-after-b.svg"]) {
+      const res = await http("GET", `/api/images/${key}`);
+      expect(res.status).toBe(404);
+      await res.arrayBuffer();
+    }
   });
 });
