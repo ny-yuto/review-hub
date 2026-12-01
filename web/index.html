@@ -3,7 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#111827" />
+    <meta name="theme-color" content="#f3f4f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1220" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Review Hub" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="robots" content="noindex" />
+    <!-- すべての経路が Cloudflare Access の認証を通るので、マニフェストは Cookie つきで取得させる。 -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <!--
+      ホーム画面用のアイコンは data: URL で埋め込む。
+      iOS はホーム画面に追加するときのアイコン取得に Cookie を付けないことがあり、
+      認証つきのURLだとアイコンが取れないため。scripts/make-icons.mjs で作り直せる。
+    -->
+    <link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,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" />
     <title>Review Hub</title>
   </head>
   <body>

@@ -15,7 +15,7 @@ export default defineConfig(async () => {
       }),
     ],
     test: {
-      include: ["worker/test/**/*.test.ts"],
+      include: ["worker/test/**/*.test.ts", "web/test/**/*.test.ts"],
       setupFiles: ["./worker/test/apply-migrations.ts"],
     },
   };

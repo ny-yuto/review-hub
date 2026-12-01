@@ -3,6 +3,7 @@ import { ZodError, type z } from "zod";
 import {
   decisionInputSchema,
   type ErrorResponse,
+  FRAME_HEIGHT_MESSAGE,
   generalNoteInputSchema,
   listBatchesInputSchema,
   type MeResponse,
@@ -45,6 +46,16 @@ export const FRAME_HEADERS: Record<string, string> = {
   "referrer-policy": "no-referrer",
   "cache-control": "private, no-store",
 };
+
+/**
+ * フレームの末尾に足すスクリプト。本文の高さを親ページに伝える。
+ * 親はこの高さに iframe を合わせて iframe 内のスクロールをなくし、
+ * 縦スクロールとスワイプ判定の両方を親側で扱う（iframe の中のタッチは親から見えないため）。
+ * 送るのは高さの数値だけ。sandbox で別オリジン扱いになるので宛先は "*" にするしかない。
+ */
+export const FRAME_HEIGHT_SCRIPT = `<script>(function(){function r(){try{parent.postMessage({type:${JSON.stringify(
+  FRAME_HEIGHT_MESSAGE,
+)},height:Math.ceil(document.documentElement.scrollHeight)},"*")}catch(e){}}try{new ResizeObserver(r).observe(document.documentElement)}catch(e){}addEventListener("load",r);r()})()</script>`;
 
 export function formatZodError(error: ZodError): ErrorResponse {
   return {
@@ -109,7 +120,7 @@ api.get("/cards/:id/frame", async (c) => {
   if (card.kind !== "html" || card.body === null) {
     throw new NotFoundError("このカードには HTML の本文がありません");
   }
-  return new Response(card.body, { headers: FRAME_HEADERS });
+  return new Response(card.body + FRAME_HEIGHT_SCRIPT, { headers: FRAME_HEADERS });
 });
 
 api.all("*", (c) => c.json({ error: "Not Found" }, 404));

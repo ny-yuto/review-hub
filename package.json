@@ -8,7 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "concurrently -n worker,web \"wrangler dev\" \"vite\"",
+    "dev": "vite build && concurrently -n worker,web \"wrangler dev\" \"vite\"",
     "build": "vite build",
     "deploy": "pnpm run build && wrangler deploy && pnpm run db:migrate:remote",
     "types": "wrangler types worker/worker-configuration.d.ts --include-env=false",
@@ -27,6 +27,8 @@
     "jose": "^6.2.19",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "ulid": "^3.0.2",
     "zod": "^4.6.7"
   },
