@@ -1,6 +1,13 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { BatchDetail, BatchSummary, Decisions, SubmitCardsResult } from "../../shared/src";
+import {
+  type BatchDetail,
+  type BatchSummary,
+  type Decisions,
+  FRAME_HEIGHT_MESSAGE,
+  type SubmitCardsResult,
+} from "../../shared/src";
+import { FRAME_HEIGHT_SCRIPT } from "../src/api";
 import { createApp } from "../src/app";
 import { makeEnv, resolveKey, signToken } from "./helpers";
 
@@ -372,7 +379,12 @@ describe("HTMLカードのフレーム", () => {
     const submitted = await submit("owner/frame");
     const res = await http("GET", `/api/cards/${submitted.cards[0]?.card_id}/frame`);
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe(sampleCards[0]?.body);
+    // 本文の後ろに、高さを親ページへ伝えるスクリプトだけが足される。
+    const text = await res.text();
+    const body = sampleCards[0]?.body ?? "";
+    expect(text.startsWith(body)).toBe(true);
+    expect(text.slice(body.length)).toBe(FRAME_HEIGHT_SCRIPT);
+    expect(FRAME_HEIGHT_SCRIPT).toContain(FRAME_HEIGHT_MESSAGE);
     expect(res.headers.get("content-type")).toContain("text/html");
     const csp = res.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("default-src 'none'");

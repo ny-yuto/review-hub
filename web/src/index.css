@@ -1,18 +1,38 @@
 :root {
   color-scheme: light dark;
-  --bg: #f9fafb;
+  --bg: #f3f4f6;
+  --surface: #ffffff;
   --fg: #111827;
   --muted: #6b7280;
+  --border: #e5e7eb;
+  --accent: #2563eb;
+  --approve: #15803d;
+  --approve-bg: #dcfce7;
+  --reject: #b91c1c;
+  --reject-bg: #fee2e2;
+  --skip: #92400e;
+  --skip-bg: #fef3c7;
   --error: #b91c1c;
+  --shadow: 0 8px 24px rgb(0 0 0 / 12%);
   font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111827;
+    --bg: #0b1220;
+    --surface: #1f2937;
     --fg: #f9fafb;
     --muted: #9ca3af;
+    --border: #374151;
+    --accent: #60a5fa;
+    --approve: #86efac;
+    --approve-bg: #14532d;
+    --reject: #fca5a5;
+    --reject-bg: #7f1d1d;
+    --skip: #fcd34d;
+    --skip-bg: #713f12;
     --error: #fca5a5;
+    --shadow: 0 8px 24px rgb(0 0 0 / 45%);
   }
 }
 
@@ -20,34 +40,776 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
   -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  /* 画面全体の引っ張り更新やバウンスで、スワイプ判定が邪魔されないようにする。 */
+  overscroll-behavior: none;
 }
 
-.shell {
-  min-height: 100dvh;
-  padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 24px);
-  max-width: 480px;
-  margin: 0 auto;
-}
-
-h1 {
-  font-size: 1.5rem;
-  margin: 0 0 16px;
-}
-
+h1,
+h2,
+h3,
 p {
-  line-height: 1.7;
-  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
 }
 
 .muted {
   color: var(--muted);
+  font-size: 0.85rem;
 }
 
 .error {
   color: var(--error);
+}
+
+.pad {
+  padding: 20px 16px;
+  line-height: 1.7;
+}
+
+/* ---- 画面の骨組み ------------------------------------------------------ */
+
+.screen {
+  height: 100dvh;
+  max-width: 560px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: calc(env(safe-area-inset-top) + 6px) 12px 6px;
+}
+
+.topbar-app {
+  font-size: 1.25rem;
+  padding: 4px;
+}
+
+.topbar-back {
+  flex: none;
+  padding: 10px 8px;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.95rem;
+}
+
+.topbar-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.topbar-subtitle {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.topbar-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.topbar-subtitle,
+.topbar-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: calc(env(safe-area-inset-bottom) + 24px);
+}
+
+.center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+}
+
+/* ---- 部品 -------------------------------------------------------------- */
+
+.button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.button.is-wide {
+  width: 100%;
+}
+
+.button.is-reject {
+  border-color: transparent;
+  background: var(--reject-bg);
+  color: var(--reject);
+}
+
+.link-button {
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.link-button:disabled {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.link-button.is-on {
+  font-weight: 700;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.chip.is-selected {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+@media (prefers-color-scheme: dark) {
+  .chip.is-selected {
+    color: #0b1220;
+  }
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--border);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge.is-pending {
+  background: var(--accent);
+  color: #fff;
+}
+
+@media (prefers-color-scheme: dark) {
+  .badge.is-pending {
+    color: #0b1220;
+  }
+}
+
+.badge.is-approved {
+  background: var(--approve-bg);
+  color: var(--approve);
+}
+
+.badge.is-rejected {
+  background: var(--reject-bg);
+  color: var(--reject);
+}
+
+.badge.is-skipped {
+  background: var(--skip-bg);
+  color: var(--skip);
+}
+
+.textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--fg);
+  /* 16px 未満だと iOS Safari が入力時に画面を拡大する。 */
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.toast {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom) + 150px);
+  z-index: 30;
+  max-width: 528px;
+  margin: 0 auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--reject-bg);
+  color: var(--reject);
+  box-shadow: var(--shadow);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+/* ---- バッチ一覧 -------------------------------------------------------- */
+
+.filter {
+  padding: 4px 16px 12px;
+}
+
+.batch-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.batch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+}
+
+.batch-repo {
+  font-size: 0.75rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.batch-title {
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.batch-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---- カードデッキ ------------------------------------------------------ */
+
+.deck {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 12px 8px;
+  display: flex;
+  /* はみ出したカード（出ていく途中）で横スクロールが出ないようにする。 */
+  overflow: hidden;
+}
+
+.card {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition: transform 180ms ease-out;
+  animation: card-in 160ms ease-out;
+  will-change: transform;
+}
+
+.card.is-dragging {
+  transition: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.card.is-exiting {
+  /* Deck.tsx の EXIT_MS と合わせる。 */
+  transition: transform 200ms ease-in;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    animation: none;
+  }
+}
+
+.card-header {
+  flex: none;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border);
+  /* 見出し部分はスクロールしないので、どの向きのスワイプも判定に使う。 */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.card-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.card-question {
+  margin-top: 4px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.card-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  /* スクロールしない本文では、上スワイプ（スキップ）も受け付ける。 */
+  touch-action: none;
+}
+
+.card-body.is-scrollable {
+  /* 縦はブラウザのスクロール、横はスワイプ判定。 */
+  touch-action: pan-y;
+}
+
+.card-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: #fff;
+  /* 既定ではタッチを iframe に渡さず、スクロールとスワイプを親側で扱う。 */
+  pointer-events: none;
+}
+
+.card-frame.is-interactive {
+  pointer-events: auto;
+}
+
+.card-placeholder {
+  padding: 32px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.card-stamp {
+  position: absolute;
+  top: 18px;
+  padding: 6px 14px;
+  border: 3px solid currentcolor;
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 1.2rem;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+.card-stamp.is-approve {
+  left: 16px;
+  color: var(--approve);
+  transform: rotate(-10deg);
+}
+
+.card-stamp.is-reject {
+  right: 16px;
+  color: var(--reject);
+  transform: rotate(10deg);
+}
+
+.card-stamp.is-skip {
+  left: 50%;
+  top: auto;
+  bottom: 24px;
+  color: var(--skip);
+  transform: translateX(-50%);
+}
+
+.actions {
+  flex: none;
+  padding: 0 12px calc(env(safe-area-inset-bottom) + 10px);
+}
+
+.actions-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.actions-meta > * {
+  flex: 1;
+}
+
+.actions-meta > :first-child {
+  text-align: left;
+}
+
+.actions-meta > :last-child {
+  text-align: right;
+}
+
+.progress {
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.actions-buttons {
+  display: grid;
+  grid-template-columns: 1fr 0.8fr 1fr;
+  gap: 8px;
+}
+
+.action {
+  min-height: 56px;
+  border: 0;
+  border-radius: 14px;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.action.is-approve {
+  background: var(--approve-bg);
+  color: var(--approve);
+}
+
+.action.is-reject {
+  background: var(--reject-bg);
+  color: var(--reject);
+}
+
+.action.is-skip {
+  background: var(--skip-bg);
+  color: var(--skip);
+}
+
+/* ---- 差し戻しシート ---------------------------------------------------- */
+
+.sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  background: rgb(0 0 0 / 45%);
+}
+
+.sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  max-width: 560px;
+  max-height: 80dvh;
+  margin: 0 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 16px calc(env(safe-area-inset-bottom) + 14px);
+  border-radius: 18px 18px 0 0;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  animation: sheet-in 180ms ease-out;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.sheet-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.sheet-target {
+  margin-top: -8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.sheet-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 8px;
+}
+
+.sheet-actions .button {
+  min-height: 52px;
+}
+
+/* ---- 結果サマリー ------------------------------------------------------ */
+
+.summary {
+  padding: 8px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.summary-heading {
+  font-size: 1.2rem;
+}
+
+.summary-counts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+
+.summary-count {
+  padding: 12px 8px;
+  border-radius: 12px;
+  text-align: center;
+}
+
+.summary-count dt {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.summary-count dd {
+  margin: 2px 0 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-count.is-approved {
+  background: var(--approve-bg);
+  color: var(--approve);
+}
+
+.summary-count.is-rejected {
+  background: var(--reject-bg);
+  color: var(--reject);
+}
+
+.summary-count.is-skipped {
+  background: var(--skip-bg);
+  color: var(--skip);
+}
+
+.summary-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.summary-section h3 {
+  font-size: 0.95rem;
+}
+
+.summary-section p {
+  line-height: 1.6;
+}
+
+.summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.summary-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.summary-card {
+  padding: 10px 12px 2px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.summary-card-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.summary-card-title {
+  min-width: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.summary-card-detail {
+  margin-top: 4px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.summary-card .link-button {
+  padding: 0;
+}
+
+/* ---- Markdown（テキストカード） ---------------------------------------- */
+
+.markdown {
+  padding: 14px 16px 20px;
+  font-size: 0.98rem;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown table,
+.markdown blockquote {
+  margin: 0 0 0.9em;
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 1.2em 0 0.5em;
+  font-size: 1.05rem;
+  line-height: 1.4;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 1.4em;
+}
+
+.markdown a {
+  color: var(--accent);
+}
+
+.markdown code {
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: var(--bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+}
+
+.markdown pre {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  overflow-x: auto;
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+.markdown blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+
+.markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.markdown th,
+.markdown td {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
 }

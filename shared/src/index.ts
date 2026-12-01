@@ -215,6 +215,17 @@ export interface Decisions {
   general_note: string | null;
 }
 
+// ---- HTMLカードのフレーム -------------------------------------------------
+
+/**
+ * HTMLカードのフレームが、本文の高さを親ページに伝えるメッセージの種類。
+ * 親はこの高さに iframe を合わせ、本文のスクロールを親側で扱う。
+ */
+export const FRAME_HEIGHT_MESSAGE = "review-hub:frame-height";
+
+/** フレームが申告できる高さの上限（px）。本文は信頼できない入力なので上限を設ける。 */
+export const FRAME_MAX_HEIGHT = 20000;
+
 // ---- その他 -------------------------------------------------------------
 
 /** GET /api/me の応答 */
