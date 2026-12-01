@@ -3,7 +3,7 @@
 実装指示書（[Review Hub 実装指示書](https://claude.ai/artifact/FzXruLXm48ZShG6peafv5L)）9章の確認事項と、実装中に決めたことの記録。
 状態は「確認済み」（公式ドキュメントまたはローカル実行で確かめた）と「未検証」（デプロイ後に実機で確かめる必要がある）を区別する。
 
-最終更新: 2026-12-01（フェーズ0）
+最終更新: 2026-12-01（フェーズ1）
 
 ## ユーザーに確認したこと
 
@@ -74,6 +74,27 @@ Cloudflare の現行ドキュメント（2026-10-27 更新）とインストー�
 - 認証の設定（`ACCESS_TEAM_DOMAIN`、`ACCESS_AUD`、`ALLOWED_EMAIL`）が1つでも欠けていれば、全リクエストを 503 で拒否する（フェイルクローズ）。初回デプロイ直後は、シークレットを設定するまで何も表示されない。
 - プレビューURL（`preview_urls`）は Access の保護から漏れやすいので無効にする。
 - ローカル開発用の認証バイパス（`DEV_AUTH_EMAIL`）は、リクエストのホスト名が localhost のときだけ有効。本番のホスト名では効かないことをテストで確認している。
+
+### バッチの状態と「取得済み」の扱い（フェーズ1）
+
+指示書が定めていない細部を次のように決めた。
+
+- `get_decisions` は、全カードが判定済み（`completed`）のバッチだけを取得済み（`delivered`）にする。未判定が残るバッチは、取得しても `open` のまま。途中で取得済みにすると、残りの判定が「未取得の最新」から漏れるため。
+- 取得済みのバッチで判定やバッチ全体のメモが変わったら、`completed`（未判定ができた場合は `open`）に戻す。変更後の判定が次の `get_decisions` で取れるようにするため。同じ判定の再送では状態を変えない。
+- 判定JSONには指示書の項目に加えて `branch`、`status`、`pending`（未判定カードの一覧）を入れた。
+- `submit_cards` は `batch_id`、URL、件数に加えて各カードの `card_id` を返す。フェーズ3の `add_card_image` で必要になるため。
+- 差し戻し以外の判定では `reject_reasons` と `note` を保存しない。
+- `kind` と中身の不一致として弾く条件: `html` と `text` で `body` が空、`html` の `body` にタグがない、`image` に `body` がある。
+- `context` は JSON で16KBまで、メモは4000文字まで。
+
+### HTMLカードのフレーム（フェーズ1）
+
+`GET /api/cards/:id/frame` の CSP に `sandbox allow-scripts` を入れた。iframe の `sandbox` 属性を付け忘れても、また URL を直接開かれても、本文は別オリジン扱いになり、ハブの Cookie や API に触れられない。
+
+### D1（フェーズ1、本番での動作は未検証）
+
+- `wrangler.jsonc` の D1 バインディングに `database_id` を書かず、初回デプロイ時の自動作成に任せる。wrangler の設定スキーマで `database_id` が任意であること、ローカルと dry-run で動くことは確認した。
+- 本番で `wrangler d1 migrations apply DB --remote` が ID なしの設定でデータベースを解決できるかは未検証。失敗する場合は `database_id` を書き足す。
 
 ### リポジトリ構成
 

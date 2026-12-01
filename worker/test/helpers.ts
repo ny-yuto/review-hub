@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import type { KeyResolver } from "../src/auth";
 import type { Bindings } from "../src/env";
@@ -35,6 +36,7 @@ export function makeEnv(overrides: Partial<Bindings> = {}): Bindings {
     ASSETS: {
       fetch: async () => new Response("<!doctype html><title>app</title>"),
     } as unknown as Fetcher,
+    DB: (env as unknown as Bindings).DB,
     ACCESS_TEAM_DOMAIN: TEAM,
     ACCESS_AUD: AUD,
     ALLOWED_EMAIL: EMAIL,

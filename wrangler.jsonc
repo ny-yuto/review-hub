@@ -15,6 +15,14 @@
     // 静的アセットも含め、すべてのリクエストで Worker の認証を通す
     "run_worker_first": true
   },
+  "d1_databases": [
+    {
+      // database_id は書かない。初回の wrangler deploy が自動で作成して紐づける。
+      "binding": "DB",
+      "database_name": "review-hub",
+      "migrations_dir": "worker/migrations"
+    }
+  ],
   "observability": { "enabled": true }
   // シークレット（wrangler secret put で設定。リポジトリには置かない）:
   //   ACCESS_TEAM_DOMAIN  例: your-team.cloudflareaccess.com

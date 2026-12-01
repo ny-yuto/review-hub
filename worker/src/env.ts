@@ -1,5 +1,6 @@
 export interface Bindings {
   ASSETS: Fetcher;
+  DB: D1Database;
   /** Cloudflare Access のチームドメイン。例: your-team.cloudflareaccess.com */
   ACCESS_TEAM_DOMAIN?: string;
   /** Access アプリケーションの AUD タグ */

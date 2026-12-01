@@ -10,13 +10,15 @@
   "scripts": {
     "dev": "concurrently -n worker,web \"wrangler dev\" \"vite\"",
     "build": "vite build",
-    "deploy": "pnpm run build && wrangler deploy",
+    "deploy": "pnpm run build && wrangler deploy && pnpm run db:migrate:remote",
     "types": "wrangler types worker/worker-configuration.d.ts --include-env=false",
     "typecheck": "pnpm run types && tsc -p worker && tsc -p web && tsc -p tsconfig.node.json",
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "vitest run",
-    "check": "pnpm run lint && pnpm run typecheck && pnpm run test"
+    "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
@@ -25,6 +27,7 @@
     "jose": "^6.2.19",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "ulid": "^3.0.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
