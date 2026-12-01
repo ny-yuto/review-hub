@@ -4,6 +4,8 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { type ZodError, z } from "zod";
 import {
+  addCardImageInputSchema,
+  addCardImageShape,
   cardInputShape,
   getDecisionsInputSchema,
   getDecisionsShape,
@@ -16,12 +18,20 @@ import {
 } from "../../shared/src";
 import { formatZodError } from "./api";
 import type { Bindings } from "./env";
-import { getDecisions, listBatches, NotFoundError, submitCards } from "./services";
+import {
+  addCardImage,
+  getDecisions,
+  InvalidInputError,
+  listBatches,
+  NotFoundError,
+  submitCards,
+} from "./services";
 
 /** 認証済みの利用者とリクエストのオリジン。Worker 側の認証ミドルウェアが設定し、ツールから参照する。 */
 export const mcpUser = new AsyncLocalStorage<{ email: string; origin: string }>();
 
 const db = () => (env as unknown as Bindings).DB;
+const images = () => (env as unknown as Bindings).IMAGES;
 
 const ok = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
@@ -57,10 +67,20 @@ const SUBMIT_CARDS_DESCRIPTION = `人間の目で見ないと判断できない�
 kind と body:
 - html: body に自己完結したHTMLを入れる。幅390px前後のスマホ画面で崩れないこと。外部のCSS・スクリプト・画像は読み込めないので、スタイルはインラインで書き、画像は data: URL にする。
 - text: body に Markdown を入れる。
-- image: body は付けない。画像を送る add_card_image は未実装のため、現時点では html か text を使う。
+- image: スクリーンショットなどの画像を見せるカード。body は付けない。投稿後、返ってきた card_id に対して add_card_image で画像を1枚ずつ送る。画像を送るまで、カードには何も表示されない。
 - body は${LIMITS.maxBodyBytes / 1024}KBまで。
 
 context には、差し戻されたときに自分が直す場所を特定するための手がかり（関連ファイルのパス、コンポーネント名、コミットなど）を入れる。差し戻し時にそのまま返ってくる。`;
+
+const ADD_CARD_IMAGE_DESCRIPTION = `kind が image のカードに画像を付ける。submit_cards が返した card_id ごとに、1回の呼び出しで1枚ずつ送る。
+
+- slot が after の画像が、カードに表示される本体（現在の状態、変更後）。image のカードには必ず送る。
+- 既存の画面を変更した場合は、変更前の画像を slot: before でも送る。スマホ側で before / after を切り替えて見比べられる。
+- image_base64 は画像ファイルの中身を base64 にしたもの。mime は image/png、image/jpeg、image/webp、image/gif のいずれか。
+- 1枚は${LIMITS.maxImageBytes / 1024}KBまで（base64 にする前の大きさ）。超える場合は WebP にする、長辺を縮める（スマホで見るので長辺1600px程度で足りる）などして小さくする。
+- スマホの縦長の画面で見る。画面全体よりも、確認してほしい部分を切り出したほうが判断しやすい。
+- 同じ slot に送り直すと置き換わる。
+- APIキー、本番の個人情報、顧客の実データが写り込んだ画像は送らない。`;
 
 const GET_DECISIONS_DESCRIPTION = `投稿したカードに対するユーザーの判定を取得する。ユーザーに「レビュー反映して」と言われたときに呼ぶ。
 
@@ -152,6 +172,31 @@ function createServer(): McpServer {
         return ok(decisions);
       } catch (error) {
         if (error instanceof NotFoundError) return fail(error.message);
+        throw error;
+      }
+    },
+  );
+
+  server.registerTool(
+    "add_card_image",
+    {
+      description: ADD_CARD_IMAGE_DESCRIPTION,
+      inputSchema: {
+        card_id: addCardImageShape.card_id.describe("submit_cards が返した card_id"),
+        slot: addCardImageShape.slot.describe("after（表示する本体、変更後）か before（変更前）"),
+        image_base64: z.string().describe("画像ファイルの中身を base64 にした文字列"),
+        mime: addCardImageShape.mime.describe("画像の形式"),
+      },
+    },
+    async (args) => {
+      const parsed = addCardImageInputSchema.safeParse(args);
+      if (!parsed.success) return invalid(parsed.error);
+      try {
+        return ok(await addCardImage(db(), images(), parsed.data));
+      } catch (error) {
+        if (error instanceof NotFoundError || error instanceof InvalidInputError) {
+          return fail(error.message);
+        }
         throw error;
       }
     },

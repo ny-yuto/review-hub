@@ -37,6 +37,7 @@ export function makeEnv(overrides: Partial<Bindings> = {}): Bindings {
       fetch: async () => new Response("<!doctype html><title>app</title>"),
     } as unknown as Fetcher,
     DB: (env as unknown as Bindings).DB,
+    IMAGES: (env as unknown as Bindings).IMAGES,
     ACCESS_TEAM_DOMAIN: TEAM,
     ACCESS_AUD: AUD,
     ALLOWED_EMAIL: EMAIL,

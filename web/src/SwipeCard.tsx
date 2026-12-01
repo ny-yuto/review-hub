@@ -1,4 +1,12 @@
-import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { Card } from "../../shared/src";
 import { previewSwipe, resolveSwipe, SWIPE, type SwipeAction } from "./swipe";
 
@@ -20,6 +28,12 @@ interface Drag {
   active: boolean;
   samples: { x: number; y: number; t: number }[];
 }
+
+/**
+ * カードの中身から、進行中のスワイプをやめさせるための口。
+ * 画像のピンチのように、中身が自分でジェスチャーを扱い始めたときに呼ぶ。
+ */
+export const SwipeControl = createContext<{ cancel: () => void }>({ cancel: () => {} });
 
 const LABELS: Record<SwipeAction, string> = {
   approve: "承認",
@@ -73,6 +87,21 @@ export function SwipeCard({ card, exiting, disabled, onAction, children }: Props
     drag.current = null;
     setOffset({ x: 0, y: 0, dragging: false });
   };
+
+  const control = useMemo(
+    () => ({
+      cancel: () => {
+        const d = drag.current;
+        if (!d) return;
+        if (d.active && rootRef.current?.hasPointerCapture(d.pointerId)) {
+          rootRef.current.releasePointerCapture(d.pointerId);
+        }
+        drag.current = null;
+        setOffset({ x: 0, y: 0, dragging: false });
+      },
+    }),
+    [],
+  );
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (disabled || exiting || !event.isPrimary || event.button !== 0) return;
@@ -160,7 +189,7 @@ export function SwipeCard({ card, exiting, disabled, onAction, children }: Props
       </header>
       <div ref={bodyRef} className={`card-body${scrollable ? " is-scrollable" : ""}`}>
         <div ref={contentRef} className="card-body-content">
-          {children}
+          <SwipeControl value={control}>{children}</SwipeControl>
         </div>
       </div>
       {preview && (

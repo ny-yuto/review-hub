@@ -3,6 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { type Card, FRAME_HEIGHT_MESSAGE, FRAME_MAX_HEIGHT } from "../../shared/src";
 import { frameUrl } from "./api";
+import { ImageViewer } from "./ImageViewer";
 
 interface Props {
   card: Card;
@@ -13,11 +14,7 @@ interface Props {
 export function CardBody({ card, interactive }: Props) {
   if (card.kind === "html") return <HtmlFrame card={card} interactive={interactive} />;
   if (card.kind === "text") return <TextBody body={card.body ?? ""} />;
-  return (
-    <div className="card-placeholder">
-      <p>このカードの画像はまだ届いていません。</p>
-    </div>
-  );
+  return <ImageViewer card={card} />;
 }
 
 /**

@@ -14,6 +14,8 @@ import {
   exportDecisions,
   getBatch,
   getCard,
+  getImage,
+  InvalidInputError,
   listBatches,
   NotFoundError,
   setGeneralNote,
@@ -82,6 +84,7 @@ export const api = new Hono<AppEnv>();
 api.onError((error, c) => {
   if (error instanceof ZodError) return c.json(formatZodError(error), 400);
   if (error instanceof NotFoundError) return c.json({ error: error.message }, 404);
+  if (error instanceof InvalidInputError) return c.json({ error: error.message }, 400);
   console.error(error);
   return c.json({ error: "サーバーでエラーが発生しました" }, 500);
 });
@@ -121,6 +124,24 @@ api.get("/cards/:id/frame", async (c) => {
     throw new NotFoundError("このカードには HTML の本文がありません");
   }
   return new Response(card.body + FRAME_HEIGHT_SCRIPT, { headers: FRAME_HEADERS });
+});
+
+/**
+ * R2 の画像を返す。バケットは非公開で、画像はこの認証済みの経路からだけ取れる。
+ * キーは保存のたびに変わるので、長くキャッシュしてよい。
+ */
+api.get("/images/:key", async (c) => {
+  const object = await getImage(c.env.IMAGES, c.req.param("key"));
+  return new Response(object.body, {
+    headers: {
+      "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
+      "content-length": String(object.size),
+      "cache-control": "private, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+      // 画像として読まれる以外の使われ方（直接開いてスクリプトが動くなど）を防ぐ。
+      "content-security-policy": "default-src 'none'; sandbox",
+    },
+  });
 });
 
 api.all("*", (c) => c.json({ error: "Not Found" }, 404));

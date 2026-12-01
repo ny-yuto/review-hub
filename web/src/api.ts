@@ -71,3 +71,5 @@ export const fetchExport = (batchId: string) =>
   request<Decisions>(`/api/batches/${encodeURIComponent(batchId)}/export`);
 
 export const frameUrl = (cardId: string) => `/api/cards/${encodeURIComponent(cardId)}/frame`;
+
+export const imageUrl = (key: string) => `/api/images/${encodeURIComponent(key)}`;

@@ -1,6 +1,8 @@
 export interface Bindings {
   ASSETS: Fetcher;
   DB: D1Database;
+  /** カードの画像（スクリーンショット）。非公開のバケットで、/api/images/:key 経由でだけ返す */
+  IMAGES: R2Bucket;
   /** Cloudflare Access のチームドメイン。例: your-team.cloudflareaccess.com */
   ACCESS_TEAM_DOMAIN?: string;
   /** Access アプリケーションの AUD タグ */

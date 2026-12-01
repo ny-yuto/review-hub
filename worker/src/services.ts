@@ -1,18 +1,24 @@
 import { monotonicFactory } from "ulid";
-import type {
-  BatchDetail,
-  BatchStatus,
-  BatchSummary,
-  Card,
-  CardCounts,
-  CardKind,
-  CardStatus,
-  DecisionInput,
-  Decisions,
-  GetDecisionsInput,
-  ListBatchesInput,
-  SubmitCardsInput,
-  SubmitCardsResult,
+import {
+  type AddCardImageInput,
+  type AddCardImageResult,
+  type BatchDetail,
+  type BatchStatus,
+  type BatchSummary,
+  type Card,
+  type CardCounts,
+  type CardKind,
+  type CardStatus,
+  type DecisionInput,
+  type Decisions,
+  type GetDecisionsInput,
+  IMAGE_KEY_PATTERN,
+  IMAGE_TYPES,
+  type ImageMime,
+  LIMITS,
+  type ListBatchesInput,
+  type SubmitCardsInput,
+  type SubmitCardsResult,
 } from "../../shared/src";
 
 /**
@@ -223,6 +229,94 @@ export async function getCard(db: D1Database, cardId: string): Promise<Card> {
   const row = await db.prepare("SELECT * FROM cards WHERE id = ?").bind(cardId).first<CardRow>();
   if (!row) throw new NotFoundError(`カードが見つかりません: ${cardId}`);
   return toCard(row);
+}
+
+// ---- 画像 ---------------------------------------------------------------
+
+/** 入力として受け付けられない場合のエラー。MCP ではツールのエラー、HTTP では 400 にする。 */
+export class InvalidInputError extends Error {}
+
+function decodeBase64(value: string): Uint8Array {
+  // data: URL のまま渡された場合は、先頭の「data:image/png;base64,」を取り除く。
+  const cleaned = value.replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+  let binary: string;
+  try {
+    binary = atob(cleaned);
+  } catch {
+    throw new InvalidInputError("image_base64 を base64 として読み取れません");
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+const startsWith = (bytes: Uint8Array, signature: number[], offset = 0): boolean =>
+  signature.every((byte, index) => bytes[offset + index] === byte);
+
+/** 先頭のバイト列から画像の形式を判定する。申告された mime をそのまま信用しない。 */
+function sniffImageType(bytes: Uint8Array): ImageMime | null {
+  if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (startsWith(bytes, [0xff, 0xd8, 0xff])) return "image/jpeg";
+  if (startsWith(bytes, [0x47, 0x49, 0x46, 0x38])) return "image/gif";
+  if (
+    startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) &&
+    startsWith(bytes, [0x57, 0x45, 0x42, 0x50], 8)
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+/** 画像を R2 に保存してカードに紐づける。同じ slot に送り直すと置き換える。 */
+export async function addCardImage(
+  db: D1Database,
+  bucket: R2Bucket,
+  input: AddCardImageInput,
+): Promise<AddCardImageResult> {
+  const card = await getCard(db, input.card_id);
+  if (card.kind !== "image") {
+    throw new InvalidInputError(
+      `画像を付けられるのは kind が image のカードだけです（このカードは ${card.kind}）`,
+    );
+  }
+
+  const bytes = decodeBase64(input.image_base64);
+  if (bytes.length === 0) throw new InvalidInputError("画像が空です");
+  if (bytes.length > LIMITS.maxImageBytes) {
+    throw new InvalidInputError(
+      `画像は ${LIMITS.maxImageBytes / 1024}KB 以内にしてください（受け取ったのは ${Math.ceil(bytes.length / 1024)}KB）。WebP にする、長辺を縮めるなどして小さくしてください`,
+    );
+  }
+  const actual = sniffImageType(bytes);
+  if (actual === null) {
+    throw new InvalidInputError("PNG、JPEG、WebP、GIF のいずれかの画像を送ってください");
+  }
+  if (actual !== input.mime) {
+    throw new InvalidInputError(`mime は ${input.mime} ですが、画像の中身は ${actual} です`);
+  }
+
+  const column = input.slot === "after" ? "image_key" : "before_image_key";
+  const previous = input.slot === "after" ? card.image_key : card.before_image_key;
+  const key = `${card.id}-${input.slot}-${ulid()}.${IMAGE_TYPES[actual]}`;
+
+  await bucket.put(key, bytes, { httpMetadata: { contentType: actual } });
+  await db.prepare(`UPDATE cards SET ${column} = ? WHERE id = ?`).bind(key, card.id).run();
+  if (previous) await bucket.delete(previous);
+
+  return {
+    card_id: card.id,
+    slot: input.slot,
+    bytes: bytes.length,
+    has_after: input.slot === "after" || card.image_key !== null,
+    has_before: input.slot === "before" || card.before_image_key !== null,
+  };
+}
+
+/** 画像を取り出す。キーの形が正しくない場合と、存在しない場合は NotFoundError。 */
+export async function getImage(bucket: R2Bucket, key: string): Promise<R2ObjectBody> {
+  const object = IMAGE_KEY_PATTERN.test(key) ? await bucket.get(key) : null;
+  if (!object) throw new NotFoundError("画像が見つかりません");
+  return object;
 }
 
 // ---- 判定 ---------------------------------------------------------------

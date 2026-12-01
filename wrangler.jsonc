@@ -23,6 +23,13 @@
       "migrations_dir": "worker/migrations"
     }
   ],
+  "r2_buckets": [
+    {
+      // 非公開のバケット。公開アクセスは有効にしない。初回の wrangler deploy が自動で作成する。
+      "binding": "IMAGES",
+      "bucket_name": "review-hub-images"
+    }
+  ],
   "observability": { "enabled": true }
   // シークレット（wrangler secret put で設定。リポジトリには置かない）:
   //   ACCESS_TEAM_DOMAIN  例: your-team.cloudflareaccess.com
