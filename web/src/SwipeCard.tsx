@@ -10,10 +10,16 @@ import {
 import type { Card } from "../../shared/src";
 import { previewSwipe, resolveSwipe, SWIPE, type SwipeAction } from "./swipe";
 
+/**
+ * カードが画面外へ出ていくときの判定。スワイプの3方向に加えて、説明し直し（下へ出ていく）。
+ * 説明し直しはボタンとキーボードからだけ選べる。下スワイプは本文のスクロールと競合するので使わない。
+ */
+export type ExitAction = SwipeAction | "clarify";
+
 interface Props {
   card: Card;
   /** 画面外へ出ていくアニメーション中の判定 */
-  exiting: SwipeAction | null;
+  exiting: ExitAction | null;
   disabled: boolean;
   onAction: (action: SwipeAction) => void;
   children: ReactNode;
@@ -35,16 +41,18 @@ interface Drag {
  */
 export const SwipeControl = createContext<{ cancel: () => void }>({ cancel: () => {} });
 
-const LABELS: Record<SwipeAction, string> = {
+const LABELS: Record<ExitAction, string> = {
   approve: "承認",
   reject: "差し戻し",
   skip: "スキップ",
+  clarify: "説明し直し",
 };
 
-const EXIT_TRANSFORM: Record<SwipeAction, string> = {
+const EXIT_TRANSFORM: Record<ExitAction, string> = {
   approve: "translate(130%, 0) rotate(14deg)",
   reject: "translate(-130%, 0) rotate(-14deg)",
   skip: "translate(0, -120%)",
+  clarify: "translate(0, 110%)",
 };
 
 /**
@@ -162,7 +170,7 @@ export function SwipeCard({ card, exiting, disabled, onAction, children }: Props
     if (action) onAction(action);
   };
 
-  const preview =
+  const preview: ExitAction | null =
     exiting ??
     (offset.dragging ? previewSwipe(offset.x, offset.y, drag.current?.allowUp ?? false) : null);
   const progress = exiting
@@ -184,8 +192,18 @@ export function SwipeCard({ card, exiting, disabled, onAction, children }: Props
       onPointerCancel={reset}
     >
       <header className="card-header" data-swipe-any>
-        <h2 className="card-title">{card.title}</h2>
+        <div className="card-title-row">
+          <h2 className="card-title">{card.title}</h2>
+          {card.revision > 1 && (
+            <span className="badge is-clarify">まとめ直し済み v{card.revision}</span>
+          )}
+        </div>
         <p className="card-question">{card.question}</p>
+        {card.revision_note?.trim() && (
+          <p className="card-revision">
+            <span className="card-revision-label">まとめ直し:</span> {card.revision_note}
+          </p>
+        )}
       </header>
       <div ref={bodyRef} className={`card-body${scrollable ? " is-scrollable" : ""}`}>
         <div ref={contentRef} className="card-body-content">

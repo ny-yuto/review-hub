@@ -1,29 +1,11 @@
 import { useEffect, useState } from "react";
 import { type Card, LIMITS, REJECT_REASONS, type RejectReasonCode } from "../../shared/src";
+import { useKeyboardInset } from "./useKeyboardInset";
 
 interface Props {
   card: Card;
   onSubmit: (reasons: RejectReasonCode[], note: string) => void;
   onCancel: () => void;
-}
-
-/** ソフトウェアキーボードが出ている間、その高さを返す。シートがキーボードに隠れないようにする。 */
-function useKeyboardInset(): number {
-  const [inset, setInset] = useState(0);
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    const update = () =>
-      setInset(Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop));
-    update();
-    viewport.addEventListener("resize", update);
-    viewport.addEventListener("scroll", update);
-    return () => {
-      viewport.removeEventListener("resize", update);
-      viewport.removeEventListener("scroll", update);
-    };
-  }, []);
-  return inset;
 }
 
 /** 差し戻しの理由と指示を入力するボトムシート。理由を1つも選ばなくても送信できる。 */

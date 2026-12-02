@@ -75,6 +75,7 @@ describe("MCP (/mcp)", () => {
       "get_decisions",
       "list_batches",
       "add_card_image",
+      "update_card",
     ]) {
       expect(names).toContain(name);
     }

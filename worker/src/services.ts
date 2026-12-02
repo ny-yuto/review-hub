@@ -6,9 +6,11 @@ import {
   type BatchStatus,
   type BatchSummary,
   type Card,
+  type CardAttachment,
   type CardCounts,
   type CardKind,
   type CardStatus,
+  cardBodyIssue,
   type DecisionInput,
   type Decisions,
   type GetDecisionsInput,
@@ -19,6 +21,8 @@ import {
   type ListBatchesInput,
   type SubmitCardsInput,
   type SubmitCardsResult,
+  type UpdateCardInput,
+  type UpdateCardResult,
 } from "../../shared/src";
 
 /**
@@ -53,6 +57,7 @@ interface BatchRow {
   approved: number;
   rejected: number;
   skipped: number;
+  clarify: number;
 }
 
 interface CardRow {
@@ -68,8 +73,16 @@ interface CardRow {
   context: string | null;
   status: CardStatus;
   reject_reasons: string | null;
+  clarify_reasons: string | null;
   note: string | null;
   decided_at: string | null;
+  revision: number;
+  revision_note: string | null;
+  revised_at: string | null;
+}
+
+interface CardImageRow extends CardAttachment {
+  card_id: string;
 }
 
 const BATCH_SELECT = `
@@ -77,7 +90,8 @@ const BATCH_SELECT = `
     (SELECT COUNT(*) FROM cards c WHERE c.batch_id = b.id AND c.status = 'pending')  AS pending,
     (SELECT COUNT(*) FROM cards c WHERE c.batch_id = b.id AND c.status = 'approved') AS approved,
     (SELECT COUNT(*) FROM cards c WHERE c.batch_id = b.id AND c.status = 'rejected') AS rejected,
-    (SELECT COUNT(*) FROM cards c WHERE c.batch_id = b.id AND c.status = 'skipped')  AS skipped
+    (SELECT COUNT(*) FROM cards c WHERE c.batch_id = b.id AND c.status = 'skipped')  AS skipped,
+    (SELECT COUNT(*) FROM cards c WHERE c.batch_id = b.id AND c.status = 'clarify')  AS clarify
   FROM batches b`;
 
 function toBatchSummary(row: BatchRow): BatchSummary {
@@ -86,6 +100,7 @@ function toBatchSummary(row: BatchRow): BatchSummary {
     approved: row.approved,
     rejected: row.rejected,
     skipped: row.skipped,
+    clarify: row.clarify,
   };
   return {
     id: row.id,
@@ -98,7 +113,8 @@ function toBatchSummary(row: BatchRow): BatchSummary {
     created_at: row.created_at,
     completed_at: row.completed_at,
     delivered_at: row.delivered_at,
-    card_count: counts.pending + counts.approved + counts.rejected + counts.skipped,
+    card_count:
+      counts.pending + counts.approved + counts.rejected + counts.skipped + counts.clarify,
     counts,
   };
 }
@@ -112,13 +128,22 @@ function parseJson<T>(value: string | null): T | null {
   }
 }
 
-function toCard(row: CardRow): Card {
+function toCard(row: CardRow, attachments: CardAttachment[]): Card {
   return {
     ...row,
     context: parseJson<Record<string, unknown>>(row.context),
     reject_reasons: parseJson<string[]>(row.reject_reasons),
+    clarify_reasons: parseJson<string[]>(row.clarify_reasons),
+    attachments,
   };
 }
+
+const toAttachment = ({ id, seq, image_key, caption }: CardImageRow): CardAttachment => ({
+  id,
+  seq,
+  image_key,
+  caption,
+});
 
 // ---- 投稿 ---------------------------------------------------------------
 
@@ -160,7 +185,7 @@ export async function submitCards(
         card.input.title,
         card.input.question,
         card.input.kind,
-        card.input.kind === "image" ? null : (card.input.body ?? null),
+        card.input.body?.trim() ? card.input.body : null,
         card.input.context ? JSON.stringify(card.input.context) : null,
       ),
     ),
@@ -213,11 +238,22 @@ async function requireBatch(db: D1Database, batchId: string): Promise<BatchSumma
 }
 
 async function listCards(db: D1Database, batchId: string): Promise<Card[]> {
-  const { results } = await db
-    .prepare("SELECT * FROM cards WHERE batch_id = ? ORDER BY seq")
-    .bind(batchId)
-    .all<CardRow>();
-  return results.map(toCard);
+  const [cards, images] = await db.batch<CardRow | CardImageRow>([
+    db.prepare("SELECT * FROM cards WHERE batch_id = ? ORDER BY seq").bind(batchId),
+    db
+      .prepare(
+        `SELECT ci.* FROM card_images ci JOIN cards c ON c.id = ci.card_id
+         WHERE c.batch_id = ? ORDER BY ci.card_id, ci.seq`,
+      )
+      .bind(batchId),
+  ]);
+  const byCard = new Map<string, CardAttachment[]>();
+  for (const row of (images?.results ?? []) as CardImageRow[]) {
+    const list = byCard.get(row.card_id) ?? [];
+    list.push(toAttachment(row));
+    byCard.set(row.card_id, list);
+  }
+  return ((cards?.results ?? []) as CardRow[]).map((row) => toCard(row, byCard.get(row.id) ?? []));
 }
 
 export async function getBatch(db: D1Database, batchId: string): Promise<BatchDetail> {
@@ -226,9 +262,13 @@ export async function getBatch(db: D1Database, batchId: string): Promise<BatchDe
 }
 
 export async function getCard(db: D1Database, cardId: string): Promise<Card> {
-  const row = await db.prepare("SELECT * FROM cards WHERE id = ?").bind(cardId).first<CardRow>();
+  const [cards, images] = await db.batch<CardRow | CardImageRow>([
+    db.prepare("SELECT * FROM cards WHERE id = ?").bind(cardId),
+    db.prepare("SELECT * FROM card_images WHERE card_id = ? ORDER BY seq").bind(cardId),
+  ]);
+  const row = cards?.results[0] as CardRow | undefined;
   if (!row) throw new NotFoundError(`カードが見つかりません: ${cardId}`);
-  return toCard(row);
+  return toCard(row, ((images?.results ?? []) as CardImageRow[]).map(toAttachment));
 }
 
 // ---- 画像 ---------------------------------------------------------------
@@ -267,16 +307,22 @@ function sniffImageType(bytes: Uint8Array): ImageMime | null {
   return null;
 }
 
-/** 画像を R2 に保存してカードに紐づける。同じ slot に送り直すと置き換える。 */
+/**
+ * 画像を R2 に保存してカードに紐づける。kind を問わず、どのカードにも付けられる。
+ * - after / before: カードに1枚ずつ。同じ slot に送り直すと置き換える。
+ * - attachment: 補足の画像として、上限の枚数まで追加していく。
+ */
 export async function addCardImage(
   db: D1Database,
   bucket: R2Bucket,
   input: AddCardImageInput,
 ): Promise<AddCardImageResult> {
   const card = await getCard(db, input.card_id);
-  if (card.kind !== "image") {
+  const slot = input.slot ?? "after";
+
+  if (slot === "attachment" && card.attachments.length >= LIMITS.maxAttachmentsPerCard) {
     throw new InvalidInputError(
-      `画像を付けられるのは kind が image のカードだけです（このカードは ${card.kind}）`,
+      `添付画像は1カード ${LIMITS.maxAttachmentsPerCard} 枚までです。論点が多い場合はカードを分けてください`,
     );
   }
 
@@ -295,9 +341,52 @@ export async function addCardImage(
     throw new InvalidInputError(`mime は ${input.mime} ですが、画像の中身は ${actual} です`);
   }
 
-  const column = input.slot === "after" ? "image_key" : "before_image_key";
-  const previous = input.slot === "after" ? card.image_key : card.before_image_key;
-  const key = `${card.id}-${input.slot}-${ulid()}.${IMAGE_TYPES[actual]}`;
+  const key = `${card.id}-${slot}-${ulid()}.${IMAGE_TYPES[actual]}`;
+
+  if (slot === "attachment") {
+    const attachmentId = ulid();
+    await bucket.put(key, bytes, { httpMetadata: { contentType: actual } });
+    try {
+      // 上限の確認と追加を1つの文にまとめ、同時に送られても上限を超えないようにする。
+      const inserted = await db
+        .prepare(
+          `INSERT INTO card_images (id, card_id, seq, image_key, caption, created_at)
+           SELECT ?1, ?2,
+             (SELECT COALESCE(MAX(seq), 0) + 1 FROM card_images WHERE card_id = ?2),
+             ?3, ?4, ?5
+           WHERE (SELECT COUNT(*) FROM card_images WHERE card_id = ?2) < ?6`,
+        )
+        .bind(
+          attachmentId,
+          card.id,
+          key,
+          input.caption || null,
+          now(),
+          LIMITS.maxAttachmentsPerCard,
+        )
+        .run();
+      if (inserted.meta.changes === 0) {
+        throw new InvalidInputError(
+          `添付画像は1カード ${LIMITS.maxAttachmentsPerCard} 枚までです。論点が多い場合はカードを分けてください`,
+        );
+      }
+    } catch (error) {
+      await bucket.delete(key);
+      throw error;
+    }
+    return {
+      card_id: card.id,
+      slot,
+      bytes: bytes.length,
+      has_after: card.image_key !== null,
+      has_before: card.before_image_key !== null,
+      attachment_count: card.attachments.length + 1,
+      attachment_id: attachmentId,
+    };
+  }
+
+  const column = slot === "after" ? "image_key" : "before_image_key";
+  const previous = slot === "after" ? card.image_key : card.before_image_key;
 
   await bucket.put(key, bytes, { httpMetadata: { contentType: actual } });
   await db.prepare(`UPDATE cards SET ${column} = ? WHERE id = ?`).bind(key, card.id).run();
@@ -305,10 +394,11 @@ export async function addCardImage(
 
   return {
     card_id: card.id,
-    slot: input.slot,
+    slot,
     bytes: bytes.length,
-    has_after: input.slot === "after" || card.image_key !== null,
-    has_before: input.slot === "before" || card.before_image_key !== null,
+    has_after: slot === "after" || card.image_key !== null,
+    has_before: slot === "before" || card.before_image_key !== null,
+    attachment_count: card.attachments.length,
   };
 }
 
@@ -347,7 +437,10 @@ function sameReasons(a: string[] | null, b: string[] | null): boolean {
   return JSON.stringify([...(a ?? [])].sort()) === JSON.stringify([...(b ?? [])].sort());
 }
 
-/** 判定を保存する。同じ判定をもう一度送っても結果は変わらない（冪等）。 */
+/**
+ * 判定を保存する。同じ判定をもう一度送っても結果は変わらない（冪等）。
+ * 理由は判定に合う方だけを残し、note は rejected と clarify のときだけ保存する。
+ */
 export async function decideCard(
   db: D1Database,
   cardId: string,
@@ -356,20 +449,31 @@ export async function decideCard(
   const current = await getCard(db, cardId);
 
   const rejected = input.status === "rejected";
-  const reasons = rejected ? [...new Set(input.reject_reasons ?? [])] : null;
-  const note = rejected ? input.note?.trim() || null : null;
+  const clarify = input.status === "clarify";
+  const rejectReasons = rejected ? [...new Set(input.reject_reasons ?? [])] : null;
+  const clarifyReasons = clarify ? [...new Set(input.clarify_reasons ?? [])] : null;
+  const note = rejected || clarify ? input.note?.trim() || null : null;
 
   const unchanged =
     current.status === input.status &&
-    sameReasons(current.reject_reasons, reasons) &&
+    sameReasons(current.reject_reasons, rejectReasons) &&
+    sameReasons(current.clarify_reasons, clarifyReasons) &&
     current.note === note;
 
   if (!unchanged) {
     await db
       .prepare(
-        "UPDATE cards SET status = ?, reject_reasons = ?, note = ?, decided_at = ? WHERE id = ?",
+        `UPDATE cards SET status = ?, reject_reasons = ?, clarify_reasons = ?, note = ?, decided_at = ?
+         WHERE id = ?`,
       )
-      .bind(input.status, reasons ? JSON.stringify(reasons) : null, note, now(), cardId)
+      .bind(
+        input.status,
+        rejectReasons ? JSON.stringify(rejectReasons) : null,
+        clarifyReasons ? JSON.stringify(clarifyReasons) : null,
+        note,
+        now(),
+        cardId,
+      )
       .run();
     await refreshBatchStatus(db, current.batch_id);
   }
@@ -389,7 +493,9 @@ export async function undoCard(
   if (current.status !== "pending") {
     await db
       .prepare(
-        "UPDATE cards SET status = 'pending', reject_reasons = NULL, note = NULL, decided_at = NULL WHERE id = ?",
+        `UPDATE cards SET status = 'pending', reject_reasons = NULL, clarify_reasons = NULL,
+           note = NULL, decided_at = NULL
+         WHERE id = ?`,
       )
       .bind(cardId)
       .run();
@@ -423,6 +529,93 @@ export async function setGeneralNote(
   return requireBatch(db, batchId);
 }
 
+// ---- カードの書き直し -----------------------------------------------------
+
+/** カードに付いている画像（after / before / 添付）の R2 のキー */
+const imageKeysOf = (card: Card): string[] =>
+  [card.image_key, card.before_image_key, ...card.attachments.map((a) => a.image_key)].filter(
+    (key): key is string => key !== null,
+  );
+
+/**
+ * 説明し直し（clarify）などで戻ってきたカードを、同じバッチの中で書き直す。
+ * 判定は消して未判定（pending）に戻し、revision を1つ増やす。バッチは open に戻る。
+ * 承認済みのカードは書き直せない（承認した内容が変わってしまうため）。
+ */
+export async function updateCard(
+  db: D1Database,
+  bucket: R2Bucket,
+  input: UpdateCardInput,
+  origin: string,
+): Promise<UpdateCardResult> {
+  const current = await getCard(db, input.card_id);
+  if (current.status === "approved") {
+    throw new InvalidInputError(
+      "承認済みのカードは更新できません。変更がある場合は新しいバッチとして投稿してください",
+    );
+  }
+
+  const title = input.title ?? current.title;
+  const question = input.question ?? current.question;
+  const kind = input.kind ?? current.kind;
+  const rawBody = input.body === undefined ? current.body : input.body;
+  const body = rawBody?.trim() ? rawBody : null;
+  const context = input.context === undefined ? current.context : input.context;
+
+  const issue = cardBodyIssue(kind, body);
+  if (issue) throw new InvalidInputError(issue);
+
+  const cleared = input.clear_images === true;
+  const statements: D1PreparedStatement[] = [];
+  if (cleared) {
+    statements.push(db.prepare("DELETE FROM card_images WHERE card_id = ?").bind(current.id));
+  }
+
+  statements.push(
+    db
+      .prepare(
+        `UPDATE cards SET
+           title = ?, question = ?, kind = ?, body = ?, context = ?,
+           image_key = CASE WHEN ? THEN NULL ELSE image_key END,
+           before_image_key = CASE WHEN ? THEN NULL ELSE before_image_key END,
+           status = 'pending', reject_reasons = NULL, clarify_reasons = NULL, note = NULL,
+           decided_at = NULL, revision = revision + 1, revision_note = ?, revised_at = ?
+         WHERE id = ?`,
+      )
+      .bind(
+        title,
+        question,
+        kind,
+        body,
+        context ? JSON.stringify(context) : null,
+        cleared ? 1 : 0,
+        cleared ? 1 : 0,
+        input.revision_note?.trim() || null,
+        now(),
+        current.id,
+      ),
+  );
+  await db.batch(statements);
+  // 画像はカードから外した後に消す。消すのに失敗しても、カードが消えた画像を指すことはない。
+  if (cleared) {
+    const keys = imageKeysOf(current);
+    if (keys.length > 0) await bucket.delete(keys);
+  }
+  await refreshBatchStatus(db, current.batch_id);
+
+  const updated = await getCard(db, current.id);
+  return {
+    card_id: updated.id,
+    batch_id: updated.batch_id,
+    review_url: `${origin}/batches/${updated.batch_id}`,
+    revision: updated.revision,
+    status: "pending",
+    has_after: updated.image_key !== null,
+    has_before: updated.before_image_key !== null,
+    attachment_count: updated.attachments.length,
+  };
+}
+
 // ---- エージェントに返す判定JSON -----------------------------------------
 
 function buildDecisions(batch: BatchSummary, cards: Card[]): Decisions {
@@ -441,6 +634,21 @@ function buildDecisions(batch: BatchSummary, cards: Card[]): Decisions {
         title: card.title,
         question: card.question,
         reasons: card.reject_reasons ?? [],
+        note: card.note,
+        context: card.context,
+      })),
+    clarify: cards
+      .filter((card) => card.status === "clarify")
+      .map((card) => ({
+        card_id: card.id,
+        title: card.title,
+        question: card.question,
+        kind: card.kind,
+        body: card.body,
+        has_images:
+          card.image_key !== null || card.before_image_key !== null || card.attachments.length > 0,
+        revision: card.revision,
+        reasons: card.clarify_reasons ?? [],
         note: card.note,
         context: card.context,
       })),
@@ -537,12 +745,25 @@ export async function purgeExpired(
         .prepare("SELECT image_key, before_image_key FROM cards WHERE batch_id = ?")
         .bind(id)
         .all<{ image_key: string | null; before_image_key: string | null }>();
-      const keys = cards.results
-        .flatMap((card) => [card.image_key, card.before_image_key])
-        .filter((key): key is string => key !== null);
+      const attachments = await db
+        .prepare(
+          `SELECT ci.image_key FROM card_images ci JOIN cards c ON c.id = ci.card_id
+           WHERE c.batch_id = ?`,
+        )
+        .bind(id)
+        .all<{ image_key: string }>();
+      const keys = [
+        ...cards.results.flatMap((card) => [card.image_key, card.before_image_key]),
+        ...attachments.results.map((attachment) => attachment.image_key),
+      ].filter((key): key is string => key !== null);
       // 画像を先に消す。途中で失敗しても、バッチが残っていれば次回やり直せる。
       if (keys.length > 0) await bucket.delete(keys);
       await db.batch([
+        db
+          .prepare(
+            "DELETE FROM card_images WHERE card_id IN (SELECT id FROM cards WHERE batch_id = ?)",
+          )
+          .bind(id),
         db.prepare("DELETE FROM cards WHERE batch_id = ?").bind(id),
         db.prepare("DELETE FROM batches WHERE id = ?").bind(id),
       ]);

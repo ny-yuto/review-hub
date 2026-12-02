@@ -12,6 +12,8 @@
   --reject-bg: #fee2e2;
   --skip: #92400e;
   --skip-bg: #fef3c7;
+  --clarify: #4338ca;
+  --clarify-bg: #e0e7ff;
   --error: #b91c1c;
   --shadow: 0 8px 24px rgb(0 0 0 / 12%);
   font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
@@ -31,6 +33,8 @@
     --reject-bg: #7f1d1d;
     --skip: #fcd34d;
     --skip-bg: #713f12;
+    --clarify: #a5b4fc;
+    --clarify-bg: #312e81;
     --error: #fca5a5;
     --shadow: 0 8px 24px rgb(0 0 0 / 45%);
   }
@@ -185,6 +189,12 @@ button {
   color: var(--reject);
 }
 
+.button.is-clarify {
+  border-color: transparent;
+  background: var(--clarify-bg);
+  color: var(--clarify);
+}
+
 .link-button {
   min-height: 40px;
   padding: 0 8px;
@@ -269,6 +279,11 @@ button {
   color: var(--skip);
 }
 
+.badge.is-clarify {
+  background: var(--clarify-bg);
+  color: var(--clarify);
+}
+
 .textarea {
   width: 100%;
   padding: 10px 12px;
@@ -287,7 +302,8 @@ button {
   position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(env(safe-area-inset-bottom) + 150px);
+  /* デッキの操作ボタン（説明し直しを含む）に重ならない高さ。 */
+  bottom: calc(env(safe-area-inset-bottom) + 200px);
   z-index: 30;
   max-width: 528px;
   margin: 0 auto;
@@ -406,7 +422,20 @@ button {
   cursor: grab;
 }
 
+.card-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-title-row .badge {
+  flex: none;
+  font-size: 0.7rem;
+}
+
 .card-title {
+  min-width: 0;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--muted);
@@ -419,6 +448,21 @@ button {
   font-weight: 700;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.card-revision {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--clarify-bg);
+  color: var(--clarify);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.card-revision-label {
+  font-weight: 700;
 }
 
 .card-body {
@@ -488,6 +532,13 @@ button {
   box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
 }
 
+.viewer-note {
+  flex: none;
+  margin: 10px 16px 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
 .viewer-stage {
   flex: 1;
   min-height: 0;
@@ -537,6 +588,326 @@ button {
   text-align: center;
 }
 
+/* ---- 本文と一緒に見せる画像 ---------------------------------------------- */
+
+.card-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+}
+
+/* 本文（Markdown や HTML）の下に続く場合は、区切り線を入れる。 */
+.markdown + .card-attachments,
+.card-frame + .card-attachments {
+  border-top: 1px solid var(--border);
+}
+
+.card-attachments-heading {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.attachment-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.attachment-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.attachment-tab {
+  min-height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.attachment-tab.is-selected {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+}
+
+.attachment-note {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.attachment-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: zoom-in;
+}
+
+.attachment-frame {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.attachment-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  /* 縦に長いスクリーンショットでも、ほかの画像や本文が見えるよう高さを抑える。全体は拡大表示で見る。 */
+  max-height: min(60dvh, 520px);
+  object-fit: contain;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+
+.attachment-hint {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgb(17 24 39 / 72%);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.attachment-caption {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.attachment-card:focus-visible .attachment-frame {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- 画像の拡大表示 ------------------------------------------------------ */
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: rgb(0 0 0 / 94%);
+  color: #fff;
+  /* 拡大表示の上の指の動きで、後ろの画面がスクロールしたり拡大したりしないようにする。 */
+  touch-action: none;
+  overscroll-behavior: contain;
+  padding-bottom: env(safe-area-inset-bottom);
+  animation: lightbox-in 140ms ease-out;
+}
+
+@keyframes lightbox-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.lightbox-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 12px) 8px
+    calc(env(safe-area-inset-left) + 16px);
+}
+
+.lightbox-titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+.lightbox-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lightbox-counter {
+  font-size: 0.78rem;
+  color: rgb(255 255 255 / 70%);
+  font-variant-numeric: tabular-nums;
+}
+
+.lightbox-close {
+  flex: none;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 16%);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lightbox-tabs {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  width: calc(100% - 32px);
+  max-width: 320px;
+  margin: 0 auto 8px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 12%);
+}
+
+.lightbox-tab {
+  min-height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: rgb(255 255 255 / 75%);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lightbox-tab.is-selected {
+  background: #fff;
+  color: #111827;
+}
+
+.lightbox-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.lightbox-stage {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  /* ピンチと拡大中の移動を自前で扱う。 */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lightbox-stage.is-zoomed {
+  cursor: grab;
+}
+
+.lightbox-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform-origin: 0 0;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+
+.lightbox-image.is-animated {
+  transition: transform 180ms ease-out;
+}
+
+.lightbox-reset {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 90%);
+  color: #111827;
+  font-size: 0.85rem;
+  font-weight: 600;
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.lightbox-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  font-size: 1.6rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lightbox-nav:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.lightbox-nav.is-prev {
+  left: calc(env(safe-area-inset-left) + 8px);
+}
+
+.lightbox-nav.is-next {
+  right: calc(env(safe-area-inset-right) + 8px);
+}
+
+.lightbox-caption {
+  flex: none;
+  width: 100%;
+  max-width: 720px;
+  max-height: 25dvh;
+  margin: 0 auto;
+  overflow-y: auto;
+  padding: 10px 16px 12px;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lightbox,
+  .sheet {
+    animation: none;
+  }
+
+  .lightbox-image.is-animated,
+  .viewer-image.is-animated {
+    transition: none;
+  }
+}
+
 .card-stamp {
   position: absolute;
   top: 18px;
@@ -569,6 +940,13 @@ button {
   transform: translateX(-50%);
 }
 
+.card-stamp.is-clarify {
+  left: 50%;
+  color: var(--clarify);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
 .actions {
   flex: none;
   padding: 0 12px calc(env(safe-area-inset-bottom) + 10px);
@@ -598,6 +976,26 @@ button {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+
+.clarify-trigger {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  margin-bottom: 8px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--clarify-bg);
+  color: var(--clarify);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.clarify-trigger:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .actions-buttons {
@@ -687,6 +1085,15 @@ button {
   overflow-wrap: anywhere;
 }
 
+.sheet-note {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--clarify-bg);
+  color: var(--clarify);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
 .sheet-actions {
   display: grid;
   grid-template-columns: 1fr 1.4fr;
@@ -712,25 +1119,27 @@ button {
 
 .summary-counts {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
   margin: 0;
 }
 
 .summary-count {
-  padding: 12px 8px;
+  min-width: 0;
+  padding: 10px 2px;
   border-radius: 12px;
   text-align: center;
 }
 
 .summary-count dt {
-  font-size: 0.8rem;
+  font-size: 0.72rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .summary-count dd {
   margin: 2px 0 0;
-  font-size: 1.6rem;
+  font-size: 1.45rem;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
@@ -748,6 +1157,19 @@ button {
 .summary-count.is-skipped {
   background: var(--skip-bg);
   color: var(--skip);
+}
+
+.summary-count.is-clarify {
+  background: var(--clarify-bg);
+  color: var(--clarify);
+}
+
+.summary-callout {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--clarify-bg);
+  color: var(--clarify);
+  font-size: 0.88rem;
 }
 
 .summary-section {
@@ -893,4 +1315,9 @@ button {
   padding: 6px 10px;
   border: 1px solid var(--border);
   text-align: left;
+}
+
+/* 画像が上、本文が下の場合（image カード）は、本文の上の余白を詰める。 */
+.card-attachments + .markdown {
+  padding-top: 2px;
 }
