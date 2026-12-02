@@ -3,6 +3,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { type Card, FRAME_HEIGHT_MESSAGE, FRAME_MAX_HEIGHT } from "../../shared/src";
 import { frameUrl } from "./api";
+import { CardAttachments } from "./CardAttachments";
+import { hasCardImages, isPureImageCard } from "./gallery";
 import { ImageViewer } from "./ImageViewer";
 
 interface Props {
@@ -11,10 +13,46 @@ interface Props {
   interactive: boolean;
 }
 
+/** 本文の下に添える画像の見出し */
+const ATTACHMENTS_HEADING = "添付画像";
+
+/**
+ * カードの本文。
+ * - 画像だけの image カードは、表示領域いっぱいのビューアで見せる。
+ * - それ以外は縦にスクロールする1列にまとめる。image カードは画像が上、本文が下。
+ *   text / html カードは本文が上、添付画像が下。画像はタップで全画面に拡大できる。
+ */
 export function CardBody({ card, interactive }: Props) {
-  if (card.kind === "html") return <HtmlFrame card={card} interactive={interactive} />;
-  if (card.kind === "text") return <TextBody body={card.body ?? ""} />;
-  return <ImageViewer card={card} />;
+  if (isPureImageCard(card)) return <ImageViewer card={card} />;
+
+  const hasImages = hasCardImages(card);
+  const body = card.body?.trim() ? card.body : null;
+
+  if (card.kind === "image") {
+    return (
+      <>
+        {hasImages ? (
+          <CardAttachments card={card} />
+        ) : (
+          <div className="card-placeholder">
+            <p>このカードの画像はまだ届いていません。</p>
+          </div>
+        )}
+        {body && <TextBody body={body} />}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {card.kind === "html" ? (
+        <HtmlFrame card={card} interactive={interactive} fitContent={hasImages} />
+      ) : (
+        <TextBody body={card.body ?? ""} />
+      )}
+      {hasImages && <CardAttachments card={card} heading={ATTACHMENTS_HEADING} />}
+    </>
+  );
 }
 
 /**
@@ -24,7 +62,14 @@ export function CardBody({ card, interactive }: Props) {
  * - 既定では iframe にタッチを渡さない。スクロールとスワイプ判定は親側で扱い、
  *   カードの中身が判定の操作を横取りしたり偽装したりできないようにする。
  */
-function HtmlFrame({ card, interactive }: Props) {
+function HtmlFrame({
+  card,
+  interactive,
+  fitContent,
+}: Props & {
+  /** true なら本文の高さに合わせる（下に添付画像を続けるため、表示領域いっぱいには広げない） */
+  fitContent: boolean;
+}) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(0);
 
@@ -50,8 +95,13 @@ function HtmlFrame({ card, interactive }: Props) {
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       src={frameUrl(card.id)}
-      // 本文が短くても表示領域いっぱいに広げ、長ければ本文の高さに合わせる。
-      style={{ height: `max(var(--body-height, 100%), ${height}px)` }}
+      style={{
+        // 本文だけなら、短くても表示領域いっぱいに広げ、長ければ本文の高さに合わせる。
+        // 添付画像が続く場合は、余白で画像が画面の外へ押し出されないよう本文の高さに合わせる。
+        height: fitContent
+          ? `${Math.max(height, 120)}px`
+          : `max(var(--body-height, 100%), ${height}px)`,
+      }}
     />
   );
 }

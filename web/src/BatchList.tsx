@@ -15,9 +15,15 @@ const dateFormat = new Intl.DateTimeFormat("ja-JP", {
   minute: "2-digit",
 });
 
-function statusText(batch: BatchSummary): string {
-  if (batch.counts.pending > 0) return `残り ${batch.counts.pending} 件`;
-  return batch.status === "delivered" ? "取得済み" : "判定済み";
+/** 一覧に出すバッチの状態の文言と、バッジの見た目 */
+function statusBadge(batch: BatchSummary): { text: string; className: string } {
+  if (batch.counts.pending > 0) {
+    return { text: `残り ${batch.counts.pending} 件`, className: "badge is-pending" };
+  }
+  if (batch.counts.clarify > 0 && batch.status !== "delivered") {
+    return { text: `説明し直し ${batch.counts.clarify} 件`, className: "badge is-clarify" };
+  }
+  return { text: batch.status === "delivered" ? "取得済み" : "判定済み", className: "badge" };
 }
 
 /** バッチ一覧。未判定のあるバッチが上に来る（並びは API が決める）。 */
@@ -105,7 +111,7 @@ export function BatchList() {
         <ul className="batch-list">
           {visible.map((batch) => {
             const href = `/batches/${encodeURIComponent(batch.id)}`;
-            const hasPending = batch.counts.pending > 0;
+            const badge = statusBadge(batch);
             return (
               <li key={batch.id}>
                 <a
@@ -122,9 +128,7 @@ export function BatchList() {
                   </span>
                   <span className="batch-title">{batch.title}</span>
                   <span className="batch-meta">
-                    <span className={hasPending ? "badge is-pending" : "badge"}>
-                      {statusText(batch)}
-                    </span>
+                    <span className={badge.className}>{badge.text}</span>
                     <span className="muted">
                       全 {batch.card_count} 件 · {dateFormat.format(new Date(batch.created_at))}
                     </span>

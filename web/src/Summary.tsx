@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   type Card,
   type CardStatus,
+  CLARIFY_REASONS,
   type Decisions,
   LIMITS,
   REJECT_REASONS,
@@ -22,10 +23,29 @@ export const STATUS_LABELS: Record<CardStatus, string> = {
   approved: "承認",
   rejected: "差し戻し",
   skipped: "スキップ",
+  clarify: "説明し直し",
 };
 
 const reasonLabel = (code: string): string =>
   REJECT_REASONS.find((reason) => reason.code === code)?.label ?? code;
+
+const clarifyLabel = (code: string): string =>
+  CLARIFY_REASONS.find((reason) => reason.code === code)?.label ?? code;
+
+/** 結果の件数を出す判定の並び */
+const DECIDED_STATUSES = ["approved", "rejected", "clarify", "skipped"] as const;
+
+/** 差し戻しと説明し直しの、理由とメモの1行 */
+function decisionDetail(card: Card): string | null {
+  const labels =
+    card.status === "rejected"
+      ? (card.reject_reasons ?? []).map(reasonLabel)
+      : card.status === "clarify"
+        ? (card.clarify_reasons ?? []).map(clarifyLabel)
+        : null;
+  if (labels === null) return null;
+  return [...labels, card.note].filter(Boolean).join(" / ") || "理由の指定なし";
+}
 
 /** 全カードを判定した後の画面。結果、バッチ全体へのメモ、判定JSONのコピー。 */
 export function Summary({ batchId, cards, initialNote, onRedo, onError }: Props) {
@@ -86,7 +106,7 @@ export function Summary({ batchId, cards, initialNote, onRedo, onError }: Props)
     <div className="summary">
       <h2 className="summary-heading">判定が終わりました</h2>
       <dl className="summary-counts">
-        {(["approved", "rejected", "skipped"] as const).map((status) => (
+        {DECIDED_STATUSES.map((status) => (
           <div key={status} className={`summary-count is-${status}`}>
             <dt>{STATUS_LABELS[status]}</dt>
             <dd>{count(status)}</dd>
@@ -125,6 +145,12 @@ export function Summary({ batchId, cards, initialNote, onRedo, onError }: Props)
         <p className="muted">
           セッションに「レビュー反映して」と伝えると、エージェントが判定を取得します。手動で渡す場合は判定JSONをコピーしてください。
         </p>
+        {count("clarify") > 0 && (
+          <p className="summary-callout">
+            「説明し直し」のカードが {count("clarify")}{" "}
+            件あります。「レビュー反映して」と伝えると、エージェントがこのバッチの中でカードを書き直すので、ここでもう一度判定できます。
+          </p>
+        )}
         <button
           type="button"
           className="button is-wide"
@@ -144,12 +170,8 @@ export function Summary({ batchId, cards, initialNote, onRedo, onError }: Props)
                 <span className={`badge is-${card.status}`}>{STATUS_LABELS[card.status]}</span>
                 <span className="summary-card-title">{card.title}</span>
               </div>
-              {card.status === "rejected" && (
-                <p className="summary-card-detail">
-                  {[...(card.reject_reasons ?? []).map(reasonLabel), card.note]
-                    .filter(Boolean)
-                    .join(" / ") || "理由の指定なし"}
-                </p>
+              {decisionDetail(card) !== null && (
+                <p className="summary-card-detail">{decisionDetail(card)}</p>
               )}
               <button type="button" className="link-button" onClick={() => onRedo(card)}>
                 判定し直す

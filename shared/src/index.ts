@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { CLARIFY_REASON_CODES } from "./clarify-reasons";
 import { REJECT_REASON_CODES } from "./reject-reasons";
 
+export * from "./clarify-reasons";
 export * from "./reject-reasons";
 
 /**
@@ -20,6 +22,12 @@ export const LIMITS = {
   maxNoteLength: 4000,
   /** 画像1枚のサイズ（デコード後のバイト数） */
   maxImageBytes: 500 * 1024,
+  /** 1カードに添付できる画像（slot: attachment）の枚数 */
+  maxAttachmentsPerCard: 6,
+  /** 添付画像のキャプションの文字数 */
+  maxCaptionLength: 200,
+  /** update_card で書き直した内容のメモの文字数 */
+  maxRevisionNoteLength: 500,
 } as const;
 
 const utf8 = new TextEncoder();
@@ -30,13 +38,14 @@ export const byteLength = (value: string): number => utf8.encode(value).length;
 export const cardKindSchema = z.enum(["html", "image", "text"]);
 export type CardKind = z.infer<typeof cardKindSchema>;
 
-export const cardStatusSchema = z.enum(["pending", "approved", "rejected", "skipped"]);
+export const cardStatusSchema = z.enum(["pending", "approved", "rejected", "skipped", "clarify"]);
 export type CardStatus = z.infer<typeof cardStatusSchema>;
 
 export const batchStatusSchema = z.enum(["open", "completed", "delivered"]);
 export type BatchStatus = z.infer<typeof batchStatusSchema>;
 
 export const rejectReasonSchema = z.enum(REJECT_REASON_CODES);
+export const clarifyReasonSchema = z.enum(CLARIFY_REASON_CODES);
 
 // ---- カードの投稿（MCP: submit_cards） ---------------------------------
 
@@ -55,41 +64,30 @@ export const cardInputShape = {
   context: contextSchema.optional(),
 };
 
-export const cardInputSchema = z.object(cardInputShape).superRefine((card, ctx) => {
-  const hasBody = card.body !== undefined && card.body.trim() !== "";
-  if (card.kind === "image") {
-    if (hasBody) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["body"],
-        message: "kind が image のカードに body は付けられません。画像は add_card_image で送ります",
-      });
-    }
-    return;
-  }
+/**
+ * kind と body の組み合わせを検証し、問題があればその説明を返す（問題がなければ null）。
+ * submit_cards と update_card で同じ規則を使う。
+ * - html: 自己完結HTMLの body が必須。
+ * - text: Markdown の body が必須。
+ * - image: body は任意（画像の説明を Markdown で書ける）。画像は add_card_image で送る。
+ */
+export function cardBodyIssue(kind: CardKind, body: string | null | undefined): string | null {
+  const hasBody = body !== undefined && body !== null && body.trim() !== "";
   if (!hasBody) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["body"],
-      message: `kind が ${card.kind} のカードには body が必要です`,
-    });
-    return;
+    return kind === "image" ? null : `kind が ${kind} のカードには body が必要です`;
   }
-  const body = card.body ?? "";
   if (byteLength(body) > LIMITS.maxBodyBytes) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["body"],
-      message: `body は ${LIMITS.maxBodyBytes / 1024}KB 以内にしてください`,
-    });
+    return `body は ${LIMITS.maxBodyBytes / 1024}KB 以内にしてください`;
   }
-  if (card.kind === "html" && !/<[a-z!][\s\S]*>/i.test(body)) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["body"],
-      message: "kind が html のカードの body は HTML にしてください",
-    });
+  if (kind === "html" && !/<[a-z!][\s\S]*>/i.test(body)) {
+    return "kind が html のカードの body は HTML にしてください";
   }
+  return null;
+}
+
+export const cardInputSchema = z.object(cardInputShape).superRefine((card, ctx) => {
+  const issue = cardBodyIssue(card.kind, card.body);
+  if (issue) ctx.addIssue({ code: "custom", path: ["body"], message: issue });
 });
 export type CardInput = z.infer<typeof cardInputSchema>;
 
@@ -127,7 +125,11 @@ export const IMAGE_TYPES = {
 } as const;
 export type ImageMime = keyof typeof IMAGE_TYPES;
 
-export const imageSlotSchema = z.enum(["after", "before"]);
+/**
+ * after: カードの本体として表示する画像（変更後）。before: 変更前。どちらも1枚ずつで、送り直すと置き換わる。
+ * attachment: 補足の画像。1カードに複数添付でき、キャプションを付けられる。
+ */
+export const imageSlotSchema = z.enum(["after", "before", "attachment"]);
 export type ImageSlot = z.infer<typeof imageSlotSchema>;
 
 /** base64 にすると約4/3倍になる。空白や改行の分の余裕を少し持たせる。 */
@@ -135,14 +137,19 @@ const MAX_IMAGE_BASE64_LENGTH = Math.ceil((LIMITS.maxImageBytes * 4) / 3) + 1024
 
 export const addCardImageShape = {
   card_id: z.string().trim().min(1),
-  slot: imageSlotSchema,
+  slot: imageSlotSchema.optional(),
   image_base64: z
     .string()
     .min(1)
     .max(MAX_IMAGE_BASE64_LENGTH, `画像は ${LIMITS.maxImageBytes / 1024}KB 以内にしてください`),
   mime: z.enum(Object.keys(IMAGE_TYPES) as [ImageMime, ...ImageMime[]]),
+  caption: z.string().trim().max(LIMITS.maxCaptionLength).optional(),
 };
-export const addCardImageInputSchema = z.object(addCardImageShape);
+/** slot を省略した場合は after（カードの本体）として扱う。 */
+export const addCardImageInputSchema = z.object({
+  ...addCardImageShape,
+  slot: imageSlotSchema.default("after"),
+});
 export type AddCardImageInput = z.infer<typeof addCardImageInputSchema>;
 
 export interface AddCardImageResult {
@@ -152,17 +159,26 @@ export interface AddCardImageResult {
   /** この後もう1枚（もう一方の slot）を送れるよう、カードの現在の状態を返す */
   has_after: boolean;
   has_before: boolean;
+  /** 添付画像（slot: attachment）の枚数 */
+  attachment_count: number;
+  /** slot が attachment のとき、追加した添付画像の ID */
+  attachment_id?: string;
 }
 
 /** 画像のキーの形。`<カードID>-<slot>-<ULID>.<拡張子>` */
 export const IMAGE_KEY_PATTERN =
-  /^[0-9A-HJKMNP-TV-Z]{26}-(after|before)-[0-9A-HJKMNP-TV-Z]{26}\.(png|jpg|webp|gif)$/;
+  /^[0-9A-HJKMNP-TV-Z]{26}-(after|before|attachment)-[0-9A-HJKMNP-TV-Z]{26}\.(png|jpg|webp|gif)$/;
 
 // ---- 判定（HTTP: POST /api/cards/:id/decision） -------------------------
 
+/**
+ * status が clarify は「内容の可否ではなく、カードの説明が分かりにくいので書き直してほしい」という判定。
+ * note は rejected と clarify のときだけ保存し、approved と skipped では消す。
+ */
 export const decisionInputSchema = z.object({
-  status: z.enum(["approved", "rejected", "skipped"]),
+  status: z.enum(["approved", "rejected", "skipped", "clarify"]),
   reject_reasons: z.array(rejectReasonSchema).max(REJECT_REASON_CODES.length).optional(),
+  clarify_reasons: z.array(clarifyReasonSchema).max(CLARIFY_REASON_CODES.length).optional(),
   note: z.string().max(LIMITS.maxNoteLength).optional(),
 });
 export type DecisionInput = z.infer<typeof decisionInputSchema>;
@@ -186,6 +202,7 @@ export interface CardCounts {
   approved: number;
   rejected: number;
   skipped: number;
+  clarify: number;
 }
 
 export interface BatchSummary {
@@ -203,6 +220,14 @@ export interface BatchSummary {
   counts: CardCounts;
 }
 
+/** カードに添付した画像（slot: attachment）。seq の順に表示する。 */
+export interface CardAttachment {
+  id: string;
+  seq: number;
+  image_key: string;
+  caption: string | null;
+}
+
 export interface Card {
   id: string;
   batch_id: string;
@@ -216,8 +241,14 @@ export interface Card {
   context: Record<string, unknown> | null;
   status: CardStatus;
   reject_reasons: string[] | null;
+  clarify_reasons: string[] | null;
   note: string | null;
   decided_at: string | null;
+  /** 1から始まり、update_card で書き直すたびに増える */
+  revision: number;
+  revision_note: string | null;
+  revised_at: string | null;
+  attachments: CardAttachment[];
 }
 
 export interface BatchDetail extends BatchSummary {
@@ -253,10 +284,50 @@ export interface Decisions {
     note: string | null;
     context: Record<string, unknown> | null;
   }[];
+  /** 説明し直しを求められたカード。update_card で書き直すための材料をすべて含める。 */
+  clarify: {
+    card_id: string;
+    title: string;
+    question: string;
+    kind: CardKind;
+    body: string | null;
+    has_images: boolean;
+    revision: number;
+    reasons: string[];
+    note: string | null;
+    context: Record<string, unknown> | null;
+  }[];
   skipped: { card_id: string; title: string }[];
   approved: { card_id: string; title: string }[];
   pending: { card_id: string; title: string }[];
   general_note: string | null;
+}
+
+// ---- カードの書き直し（MCP: update_card） -----------------------------------
+
+export const updateCardShape = {
+  card_id: z.string().trim().min(1),
+  title: cardInputShape.title.optional(),
+  question: cardInputShape.question.optional(),
+  kind: cardKindSchema.optional(),
+  /** 省略すると今の本文を残す。null は本文を消す（image のカードのみ意味がある）。 */
+  body: z.string().nullable().optional(),
+  context: contextSchema.optional(),
+  revision_note: z.string().trim().max(LIMITS.maxRevisionNoteLength).optional(),
+  clear_images: z.boolean().optional(),
+};
+export const updateCardInputSchema = z.object(updateCardShape);
+export type UpdateCardInput = z.infer<typeof updateCardInputSchema>;
+
+export interface UpdateCardResult {
+  card_id: string;
+  batch_id: string;
+  review_url: string;
+  revision: number;
+  status: "pending";
+  has_after: boolean;
+  has_before: boolean;
+  attachment_count: number;
 }
 
 // ---- HTMLカードのフレーム -------------------------------------------------
